@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RttR Lager-Editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Signika:wght@500;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: handwerklich, ruhig, ein Werkzeug
+   IDEA: das Inventurbuch eines Siedler-Lagerhauses
+   PICTURE: der Bestand selbst, große Zahlen in Holzrahmen
+   COLOUR and TYPE: Waldgrün, Holz, Signalrot; Signika + Source Sans 3
+   LAYOUT: Datei oben, dann Spieler, Lager, Bestandstabellen */
+:root{color-scheme:light dark;--bg:light-dark(#f6f4ee,#14201a);--card:light-dark(#fff,#1c2b23);--ink:light-dark(#1d2a22,#e9efe9);--mute:light-dark(#5d6b62,#9fb0a5);--line:light-dark(#dcd8cc,#2e4237);--forest:#1f4a33;--wood:#a8692e;--wood2:light-dark(#f1e3d1,#3a2b1c);--red:#c8412f;--ok:#2f7d4f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Signika,system-ui,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+.band{padding:clamp(20px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--wood);outline-offset:2px}
+button.main{background:var(--forest);color:#fff;border-color:var(--forest);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--forest);color:#eef5ef}
+.top .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:center}
+.top h1{font-size:clamp(32px,4.6vw,50px)}
+.top p{margin:12px 0 0;color:#cfe0d4;max-width:60ch}
+.drop{display:grid;place-items:center;text-align:center;gap:8px;min-height:190px;padding:24px;border:2px dashed #8fb59c;border-radius:16px;background:rgba(255,255,255,.06);cursor:pointer;transition:background .2s}
+.drop:hover,.drop.over{background:rgba(255,255,255,.14)}
+.drop strong{font-family:Signika,sans-serif;font-size:22px}
+.drop small{color:#cfe0d4}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.path{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}
+@media(max-width:760px){.top .wrap{grid-template-columns:1fr}}
+.hbtn{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.top button.light{background:#eef5ef;color:var(--forest);border-color:#eef5ef;font-weight:600}
+.top button.ghost{background:transparent;color:#eef5ef;border-color:#8fb59c}
+.tip{font-size:14px}
+</style>
+<header class="band top">
+  <div class="wrap">
+    <div>
+      <h1>Lager-Editor für Return to the Roots</h1>
+      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
+      <p>Spielstände liegen unter <span class="path" id="savePath">%USERPROFILE%\Saved Games\Return To The Roots\SAVE</span></p>
+      <div class="hbtn">
+        <button id="connect" class="light" hidden>SAVE-Ordner verbinden</button>
+        <button id="copyPath" class="ghost">Pfad kopieren</button>
+      </div>
+      <p class="tip" id="tip">Tipp: Pfad kopieren, im Dateifenster unten bei „Dateiname“ mit Strg+V einfügen und Enter drücken. Dann bist du direkt im Ordner.</p>
+    </div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".sav">
+      <strong>Spielstand (.sav) hierher ziehen</strong>
+      <small id="dropInfo">oder klicken, um eine Datei auszuwählen</small>
+    </label>
+  </div>
+</header>
+
+<style>
+.saves{border-bottom:1px solid var(--line)}
+.saves h2{font-size:24px}
+.shead{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.shead span{color:var(--mute)}
+.slist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.sv{text-align:left;padding:10px 14px;display:grid;gap:2px;min-height:64px}
+.sv b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.sv span{color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
+.sv[aria-pressed=true]{border-color:var(--wood);background:var(--wood2)}
+</style>
+<section class="band saves" id="saves" hidden>
+  <div class="wrap">
+    <div class="shead">
+      <h2>Spielstände im Ordner</h2>
+      <span id="sinfo"></span>
+      <div class="hbtn" style="margin:0"><button id="reconnect" class="main" hidden>Zugriff erlauben</button><button id="refresh">Neu einlesen</button><button id="disconnect">Ordner trennen</button></div>
+    </div>
+    <div class="slist" id="slist"></div>
+  </div>
+</section>
+
+<style>
+.msg{margin:0 0 16px;padding:12px 16px;border-radius:10px;background:var(--wood2);border-left:5px solid var(--wood)}
+.msg.err{border-color:var(--red)}
+.msg:empty{display:none}
+.meta{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--mute);margin-bottom:18px}
+.meta b{color:var(--ink)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tabs button[aria-pressed=true]{background:var(--forest);color:#fff;border-color:var(--forest)}
+.houses{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px}
+.house{text-align:left;padding:12px 14px;min-height:72px;display:grid;gap:2px;border-width:2px}
+.house[aria-pressed=true]{border-color:var(--wood);background:var(--wood2)}
+.house b{font-family:Signika,sans-serif;font-size:18px}
+.house span{color:var(--mute);font-size:14px}
+.badge{display:inline-block;margin-left:6px;padding:0 7px;border-radius:9px;background:var(--wood);color:#fff;font-size:13px}
+</style>
+<main class="band" id="app" hidden>
+  <div class="wrap">
+    <p class="msg" id="msg"></p>
+    <div class="meta" id="meta"></div>
+    <h2 style="font-size:24px;margin-bottom:12px">Spieler</h2>
+    <div class="tabs" id="players"></div>
+    <h2 style="font-size:24px;margin-bottom:12px">Lager</h2>
+    <div class="houses" id="houses"></div>
+
+<style>
+.bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:16px}
+.bar .grow{flex:1 1 200px}
+.bar input[type=search]{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 4px;border-radius:8px;white-space:nowrap}
+.chk input{width:20px;height:20px}
+.count{color:var(--mute);white-space:nowrap}
+.cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start}
+@media(max-width:900px){.cols{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h3{font-size:20px;margin-bottom:10px}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.quick button{min-height:40px;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 8px;border-radius:8px}
+.row.ch{background:var(--wood2)}
+.row label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row label small{color:var(--mute)}
+.num{display:flex;align-items:center;gap:4px}
+.num input{width:78px;min-height:40px;text-align:right;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+.num button{min-height:40px;width:36px;padding:0;font-size:18px}
+.was{font-size:13px;color:var(--wood);font-variant-numeric:tabular-nums;min-width:3ch;text-align:right}
+.empty{color:var(--mute);padding:8px}
+.note{color:var(--mute);font-size:14px;margin-top:20px;max-width:80ch}
+</style>
+    <div class="bar">
+      <div class="grow"><input type="search" id="q" placeholder="Ware oder Beruf suchen" aria-label="Suchen"></div>
+      <label class="chk"><input type="checkbox" id="nz"> nur vorhandene</label>
+      <span class="count" id="count">Keine Änderungen</span>
+      <button id="reset" disabled>Verwerfen</button>
+      <button id="save" class="main" disabled>Speichern</button>
+    </div>
+    <div class="cols">
+      <section class="panel">
+        <h3>Waren</h3>
+        <div class="quick">
+          <button data-add="22,23,24">+100 Holz, Bretter, Steine</button>
+          <button data-add="19,20,32">+50 Nahrung</button>
+          <button data-add="1,2,3,4,5,6,7,8,9,12,13,14">+5 je Werkzeug</button>
+        </div>
+        <div class="grid" id="goods"></div>
+      </section>
+      <section class="panel">
+        <h3>Personen</h3>
+        <div class="grid" id="jobs"></div>
+      </section>
+    </div>
+    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb etwa 2 MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
+  </div>
+</main>
+
+<script>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// RttR savegame warehouse editor core (no dependencies)
+"use strict";
+
+// ---------------- bzip2 decoder ----------------
+function bunzip2(src) {
+  let pos = 0, bitBuf = 0, bitCnt = 0;
+  function bits(n) {
+    let r = 0;
+    while (n > 0) {
+      if (bitCnt === 0) {
+        if (pos >= src.length) throw new Error("bzip2: Datenende erreicht");
+        bitBuf = src[pos++]; bitCnt = 8;
+      }
+      const take = Math.min(n, bitCnt);
+      const shift = bitCnt - take;
+      r = (r * (1 << take)) + ((bitBuf >>> shift) & ((1 << take) - 1));
+      bitCnt -= take; n -= take;
+    }
+    return r;
+  }
+  if (bits(8) !== 0x42 || bits(8) !== 0x5a || bits(8) !== 0x68) throw new Error("Kein bzip2-Block");
+  const level = bits(8) - 0x30;
+  if (level < 1 || level > 9) throw new Error("bzip2: ungültige Blockgröße");
+  const maxBlock = level * 100000;
+  const out = [];
+  let outLen = 0;
+  const tt = new Uint32Array(maxBlock);
+
+  for (;;) {
+    const m1 = bits(24), m2 = bits(24);
+    if (m1 === 0x177245 && m2 === 0x385090) { bits(32); break; }
+    if (m1 !== 0x314159 || m2 !== 0x265359) throw new Error("bzip2: ungültiger Blockkopf");
+    bits(32); // block CRC
+    if (bits(1)) throw new Error("bzip2: randomisierte Blöcke nicht unterstützt");
+    const origPtr = bits(24);
+    // symbol map
+    const used = bits(16);
+    const seqToUnseq = [];
+    for (let i = 0; i < 16; i++) {
+      if (used & (0x8000 >>> i)) {
+        const k = bits(16);
+        for (let j = 0; j < 16; j++) if (k & (0x8000 >>> j)) seqToUnseq.push(i * 16 + j);
+      }
+    }
+    const nInUse = seqToUnseq.length;
+    const alphaSize = nInUse + 2;
+    const nGroups = bits(3);
+    if (nGroups < 2 || nGroups > 6) throw new Error("bzip2: ungültige Gruppenzahl");
+    const nSelectors = bits(15);
+    const mtfGroups = [0, 1, 2, 3, 4, 5].slice(0, nGroups);
+    const selectors = new Uint8Array(nSelectors);
+    for (let i = 0; i < nSelectors; i++) {
+      let j = 0;
+      while (bits(1)) { j++; if (j >= nGroups) throw new Error("bzip2: Selektorfehler"); }
+      const v = mtfGroups[j];
+      mtfGroups.splice(j, 1); mtfGroups.unshift(v);
+      selectors[i] = v;
+    }
+    // code lengths + decode tables
+    const tables = [];
+    for (let g = 0; g < nGroups; g++) {
+      const lens = new Uint8Array(alphaSize);
+      let cur = bits(5);
+      for (let s = 0; s < alphaSize; s++) {
+        for (;;) {
+          if (cur < 1 || cur > 20) throw new Error("bzip2: Codelänge");
+          if (!bits(1)) break;
+          cur += bits(1) ? -1 : 1;
+        }
+        lens[s] = cur;
+      }
+      let minLen = 32, maxLen = 0;
+      for (const l of lens) { if (l < minLen) minLen = l; if (l > maxLen) maxLen = l; }
+      // canonical: limit/base/perm
+      const perm = [];
+      for (let l = minLen; l <= maxLen; l++) for (let s = 0; s < alphaSize; s++) if (lens[s] === l) perm.push(s);
+      const limit = new Int32Array(maxLen + 2), base = new Int32Array(maxLen + 2);
+      let code = 0, idx = 0;
+      for (let l = minLen; l <= maxLen; l++) {
+        let cnt = 0;
+        for (let s = 0; s < alphaSize; s++) if (lens[s] === l) cnt++;
+        base[l] = idx - code;          // perm index = code + base
+        code += cnt; idx += cnt;
+        limit[l] = code - 1;           // max code of this length
+        code <<= 1;
+      }
+      tables.push({ minLen, maxLen, limit, base, perm });
+    }
+    // decode MTF/RLE2 symbols
+    const mtf = [];
+    for (let i = 0; i < 256; i++) mtf.push(i);
+    const unzftab = new Uint32Array(256);
+    let count = 0, runPos = 0, run = 0, selIdx = 0, groupLeft = 0, tbl = null;
+    function flushRun() {
+      if (run > 0) {
+        const b = seqToUnseq[mtf[0]];
+        if (count + run > maxBlock) throw new Error("bzip2: Block zu groß");
+        unzftab[b] += run;
+        for (let i = 0; i < run; i++) tt[count++] = b;
+        run = 0; runPos = 0;
+      }
+    }
+    for (;;) {
+      if (groupLeft === 0) {
+        if (selIdx >= nSelectors) throw new Error("bzip2: Selektoren erschöpft");
+        tbl = tables[selectors[selIdx++]]; groupLeft = 50;
+      }
+      groupLeft--;
+      let l = tbl.minLen, c = bits(l);
+      while (c > tbl.limit[l]) { l++; if (l > tbl.maxLen) throw new Error("bzip2: Huffmanfehler"); c = (c << 1) | bits(1); }
+      const sym = tbl.perm[c + tbl.base[l]];
+      if (sym <= 1) { // RUNA / RUNB
+        run += (sym + 1) << runPos; runPos++;
+        continue;
+      }
+      flushRun();
+      if (sym === alphaSize - 1) break; // EOB
+      const k = sym - 1;
+      const v = mtf[k];
+      mtf.splice(k, 1); mtf.unshift(v);
+      const b = seqToUnseq[v];
+      if (count >= maxBlock) throw new Error("bzip2: Block zu groß");
+      unzftab[b]++;
+      tt[count++] = b;
+    }
+    if (origPtr >= count) throw new Error("bzip2: origPtr");
+    // inverse BWT
+    const cftab = new Uint32Array(256);
+    for (let i = 0, s = 0; i < 256; i++) { cftab[i] = s; s += unzftab[i]; }
+    for (let i = 0; i < count; i++) {
+      const b = tt[i] & 0xff;
+      tt[cftab[b]] |= (i << 8);
+      cftab[b]++;
+    }
+    // undo RLE1 while walking
+    const block = new Uint8Array(count * 2 + 300);
+    let bl = 0;
+    let p = tt[origPtr] >>> 8;
+    let last = -1, same = 0;
+    for (let i = 0; i < count; i++) {
+      const e = tt[p]; const b = e & 0xff; p = e >>> 8;
+      if (same === 4) {
+        if (bl + b > block.length) throw new Error("bzip2: RLE");
+        for (let j = 0; j < b; j++) block[bl++] = last;
+        same = 0; last = -1;
+        continue;
+      }
+      if (b === last) same++; else { same = 1; last = b; }
+      if (bl >= block.length) throw new Error("bzip2: RLE");
+      block[bl++] = b;
+    }
+    // block may exceed estimate: grow handled by generous size; copy
+    out.push(block.subarray(0, bl)); outLen += bl;
+    // clear high bits for next block
+    tt.fill(0, 0, count);
+  }
+  const res = new Uint8Array(outLen);
+  let o = 0;
+  for (const b of out) { res.set(b, o); o += b.length; }
+  return res;
+}
+
+// ---------------- names ----------------
+const GOODS = ["Bier","Zange","Hammer","Axt","Säge","Spitzhacke","Schaufel","Schmelztiegel","Angel","Sense",
+  "Wasser (leer, ungenutzt)","Wasser","Beil","Nudelholz","Bogen","Boot","Schwert","Eisen","Mehl","Fisch","Brot",
+  "Schild","Holz","Bretter","Steine","Schild (Wikinger)","Schild (Afrikaner)","Getreide","Münzen","Gold","Eisenerz",
+  "Kohle","Fleisch","Schinken","Schild (Japaner)","Trauben","Wein","Felle","Leder","Rüstung"];
+const JOBS = ["Träger/Gehilfe","Holzfäller","Fischer","Förster","Schreiner","Steinmetz","Jäger","Bauer","Müller",
+  "Bäcker","Metzger","Bergmann","Brauer","Schweinezüchter","Eselzüchter","Eisengießer","Münzpräger","Schlosser",
+  "Waffenschmied","Bauarbeiter","Planierer","Gefreiter","Obergefreiter","Unteroffizier","Offizier","General",
+  "Geologe","Schiffsbauer","Späher","Packesel","Bootsträger","Köhler","Weinbauer","Winzer","Tempeldiener",
+  "Abdecker","Gerber","Lederer"];
+
+// ---------------- savegame parsing ----------------
+function u32le(b, p) { return (b[p] | (b[p+1] << 8) | (b[p+2] << 16)) + b[p+3] * 0x1000000; }
+function u32be(b, p) { return b[p] * 0x1000000 + ((b[p+1] << 16) | (b[p+2] << 8) | b[p+3]); }
+function u16be(b, p) { return (b[p] << 8) | b[p+1]; }
+function putU32be(b, p, v) { b[p] = (v >>> 24) & 255; b[p+1] = (v >>> 16) & 255; b[p+2] = (v >>> 8) & 255; b[p+3] = v & 255; }
+function putU32le(b, p, v) { b[p] = v & 255; b[p+1] = (v >>> 8) & 255; b[p+2] = (v >>> 16) & 255; b[p+3] = (v >>> 24) & 255; }
+
+const td = (typeof TextDecoder !== "undefined") ? new TextDecoder("utf-8") : null;
+function shortString(b, p) {
+  const n = b[p];
+  let s = td ? td.decode(b.subarray(p + 1, p + 1 + n)) : Buffer.from(b.subarray(p + 1, p + 1 + n)).toString("utf8");
+  return { s: s.replace(/\0+$/, ""), next: p + 1 + n };
+}
+
+function parseSave(file) {
+  if (String.fromCharCode(...file.subarray(0, 6)) !== "RTTRSV") throw new Error("Keine Return-to-the-Roots-Speicherdatei (Signatur fehlt).");
+  const major = file[6], minor = file[7];
+  let p = 8 + 8 + 8;
+  let r = shortString(file, p); const mapName = r.s; p = r.next;
+  const nNames = u32le(file, p); p += 4;
+  const names = [];
+  for (let i = 0; i < nNames; i++) { r = shortString(file, p); names.push(r.s); p = r.next; }
+  p += 4; // start_gf
+  for (let k = 0; k < 2; k++) { const L = u32le(file, p); p += 4 + L; } // player data, GGS
+  const flagPos = p;
+  const flag = u32le(file, p);
+  let data;
+  if (flag === 1) {
+    const ulen = u32le(file, p + 4), clen = u32le(file, p + 8);
+    data = bunzip2(file.subarray(p + 12, p + 12 + clen));
+    if (data.length !== ulen) throw new Error("Entpackte Länge stimmt nicht (" + data.length + " statt " + ulen + ").");
+  } else {
+    data = file.slice(p + 4, p + 4 + flag);
+    if (data.length !== flag) throw new Error("Datei unvollständig.");
+  }
+  if (String.fromCharCode(data[0], data[1], data[2]) !== "VER") throw new Error("Spieldaten haben unerwartetes Format.");
+  const gdVersion = u32be(data, 4);
+  const save = { file, major, minor, mapName, names, flagPos, data, gdVersion };
+  findWarehouses(save);
+  findGlobals(save);
+  return save;
+}
+
+function layout(v) {
+  if (v >= 12) return { NG: 40, NJ: 38, armored: true };
+  if (v === 11) return { NG: 37, NJ: 35, armored: false };
+  return { NG: 35, NJ: 32, armored: false };
+}
+
+function findWarehouses(save) {
+  const u = save.data;
+  const L = layout(save.gdVersion);
+  save.NG = L.NG; save.NJ = L.NJ;
+  const N = L.NG + L.NJ, INV = 9 * N, ARM = L.armored ? 40 : 0;
+  function valid(p) {
+    for (let i = 0; i < N; i++) {
+      const q = p + 9 * i;
+      if (u[q + 8] > 7 || u32be(u, q) > 1000000 || u32be(u, q + 4) > 1000000) return false;
+    }
+    return true;
+  }
+  const res = [];
+  const end = u.length - 16;
+  for (let o = 0; o < end; o++) {
+    if (u[o + 4] !== 0) continue;
+    const got = u[o + 5];
+    if (got !== 2 && got !== 4) continue; // 2 = HQ, 4 = Lagerhaus
+    const oid = u32be(u, o);
+    if (oid === 0 || oid > 5000000) continue;
+    const x = u16be(u, o + 7), y = u16be(u, o + 9), pl = u[o + 11];
+    if (pl > 15 || x > 1024 || y > 1024) continue;
+    // noBase::nop must be NodalObjectType::Building (6); a building only has a road
+    // towards its flag (direction 4), so routes 0..3 are null and route 4 is set
+    if (u[o + 6] !== 6) continue;
+    let routesOk = true;
+    for (let k = o + 12; k < o + 28; k++) if (u[k] !== 0) { routesOk = false; break; }
+    if (!routesOk || u32be(u, o + 28) === 0) continue;
+    const sc = (0xFFFF ^ got ^ oid) & 0xFFFF, s1 = sc >> 8, s2 = sc & 255;
+    const start = o + 12, lim = Math.min(u.length - 1, start + 600000);
+    for (let e = start; e < lim; e++) {
+      if (u[e] !== s1 || u[e + 1] !== s2) continue;
+      let pInv;
+      if (got === 2) { if (u[e - 1] > 1) continue; pInv = e - 1 - ARM - INV; }
+      else pInv = e - ARM - INV;
+      if (pInv > start && valid(pInv) && !res.some(r => r.inv === pInv)) {
+        res.push({ type: got === 2 ? "Hauptquartier" : "Lagerhaus", objId: oid, player: pl, x, y, inv: pInv,
+                   armPos: L.armored ? pInv + INV : -1 });
+        break;
+      }
+    }
+  }
+  save.warehouses = res;
+}
+
+function readInv(save, w) {
+  const u = save.data, goods = [], jobs = [];
+  for (let i = 0; i < save.NG; i++) goods.push({ v: u32be(u, w.inv + 9 * i), r: u32be(u, w.inv + 9 * i + 4) });
+  for (let i = 0; i < save.NJ; i++) { const q = w.inv + 9 * (save.NG + i); jobs.push({ v: u32be(u, q), r: u32be(u, q + 4) }); }
+  return { goods, jobs };
+}
+
+// Find each player's global inventory (goods array followed by people array, big endian u32)
+function findGlobals(save) {
+  const u = save.data, NG = save.NG, NJ = save.NJ;
+  const players = [...new Set(save.warehouses.map(w => w.player))];
+  save.globals = {};
+  for (const pl of players) {
+    const sg = new Array(NG).fill(0), sj = new Array(NJ).fill(0);
+    for (const w of save.warehouses.filter(w => w.player === pl)) {
+      const inv = readInv(save, w);
+      inv.goods.forEach((g, i) => sg[i] += g.r);
+      inv.jobs.forEach((j, i) => sj[i] += j.r);
+    }
+    const sumG = sg.reduce((a, b) => a + b, 0);
+    let best = null;
+    const len = 4 * (NG + NJ);
+    for (let p = 0; p + len <= u.length; p++) {
+      let ok = true, diff = 0;
+      for (let i = 0; i < NG; i++) {
+        const v = u32be(u, p + 4 * i);
+        if (v < sg[i] || v > 1000000) { ok = false; break; }
+        diff += v - sg[i];
+      }
+      if (!ok) continue;
+      for (let i = 0; i < NJ; i++) {
+        const v = u32be(u, p + 4 * (NG + i));
+        if (v < sj[i] || v > 1000000) { ok = false; break; }
+      }
+      if (!ok) continue;
+      if (diff > 2000 + sumG) continue;
+      if (!best || diff < best.diff) best = { pos: p, diff, count: 1 };
+      else if (diff === best.diff) best.count++;
+    }
+    if (best && best.count === 1) save.globals[pl] = best.pos;
+  }
+  // a position claimed by two players is ambiguous -> drop
+  const seen = {};
+  for (const pl in save.globals) { const q = save.globals[pl]; (seen[q] = seen[q] || []).push(pl); }
+  for (const q in seen) if (seen[q].length > 1) for (const pl of seen[q]) delete save.globals[pl];
+}
+
+// changes: array of {w, kind:'g'|'j', idx, value}
+function applyChanges(save, changes) {
+  const u = save.data;
+  for (const c of changes) {
+    const q = c.w.inv + 9 * (c.kind === "g" ? c.idx : save.NG + c.idx);
+    const v = u32be(u, q), r = u32be(u, q + 4);
+    const delta = c.value - r;
+    if (delta === 0) continue;
+    const nv = Math.max(0, v + delta);
+    putU32be(u, q, nv); putU32be(u, q + 4, c.value);
+    const gp = save.globals[c.w.player];
+    if (gp !== undefined) {
+      const gq = gp + 4 * (c.kind === "g" ? c.idx : save.NG + c.idx);
+      putU32be(u, gq, Math.max(0, u32be(u, gq) + delta));
+    }
+    // armored soldiers must not exceed soldier count
+    if (c.kind === "j" && c.w.armPos >= 0 && c.idx >= 21 && c.idx <= 25) {
+      const rank = c.idx - 21;
+      const av = c.w.armPos + 4 * rank, ar = c.w.armPos + 20 + 4 * rank;
+      if (u32be(u, av) > nv) putU32be(u, av, nv);
+      if (u32be(u, ar) > c.value) putU32be(u, ar, c.value);
+    }
+  }
+}
+
+// Writes the savegame with uncompressed game data (accepted by RttR's loader)
+function buildSave(save) {
+  const head = save.file.subarray(0, save.flagPos);
+  const out = new Uint8Array(head.length + 4 + save.data.length);
+  out.set(head, 0);
+  putU32le(out, head.length, save.data.length);
+  out.set(save.data, head.length + 4);
+  return out;
+}
+
+if (typeof module !== "undefined") module.exports = { bunzip2, parseSave, readInv, applyChanges, buildSave, GOODS, JOBS };
+
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let save = null, fileName = "", player = null, house = null;
+const pending = new Map(); // key "objId|g|idx" -> {w,kind,idx,value}
+
+function msg(t, err) { $("msg").textContent = t || ""; $("msg").className = "msg" + (err ? " err" : ""); }
+
+async function load(f, fromFolder) {
+  curFolderFile = fromFolder ? f.name : null;
+  $("dropInfo").textContent = "Lese " + f.name + " …";
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    save = parseSave(buf); fileName = f.name; pending.clear();
+    if (!save.warehouses.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
+    const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
+    player = pls[0]; house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+    $("app").hidden = false; $("dropInfo").textContent = f.name + " geladen. Andere Datei? Hier klicken.";
+    msg("");
+    render();
+  } catch (e) {
+    $("app").hidden = false; $("dropInfo").textContent = "Fehler beim Lesen";
+    msg("Konnte die Datei nicht lesen: " + e.message, true);
+    $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
+    save = null;
+  }
+}
+
+function pname(p) {
+  const pls = [...new Set(save.warehouses.map(w => w.player))];
+  const useNames = save.names.length > Math.max(...pls);
+  return "Spieler " + (p + 1) + (useNames && save.names[p] ? " · " + save.names[p] : "");
+}
+
+function render() {
+  const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
+  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager gefunden <b>${save.warehouses.length}</b></span>`;
+  $("players").innerHTML = pls.map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
+  const hs = save.warehouses.filter(w => w.player === player).sort((a, b) => (a.type === "Hauptquartier" ? -1 : 0) - (b.type === "Hauptquartier" ? -1 : 0));
+  $("houses").innerHTML = hs.map(w => {
+    const n = [...pending.values()].filter(c => c.w === w).length;
+    const inv = readInv(save, w);
+    return `<button class="house" data-h="${w.objId}" aria-pressed="${w === house}"><b>${w.type}${n ? `<span class="badge">${n}</span>` : ""}</b><span>Position ${w.x} / ${w.y}</span><span>Holz ${inv.goods[22].r} · Bretter ${inv.goods[23].r} · Steine ${inv.goods[24].r}</span></button>`;
+  }).join("");
+  if (save.globals[player] === undefined) msg("Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager; im Spiel kann die Statistik dann abweichen.", true);
+  else if ($("msg").classList.contains("err") && !$("msg").textContent.startsWith("Konnte")) msg("");
+  renderInv();
+}
+
+function rowHTML(kind, i, label, cur) {
+  const key = house.objId + "|" + kind + "|" + i;
+  const p = pending.get(key);
+  const val = p ? p.value : cur;
+  return `<div class="row${p ? " ch" : ""}"><label for="i${kind}${i}" title="${esc(label)}">${esc(label)}</label><div class="num"><span class="was">${p ? cur + "→" : ""}</span><button data-step="-1" data-k="${kind}" data-i="${i}" aria-label="${esc(label)} weniger">−</button><input id="i${kind}${i}" inputmode="numeric" data-k="${kind}" data-i="${i}" value="${val}"><button data-step="1" data-k="${kind}" data-i="${i}" aria-label="${esc(label)} mehr">+</button></div></div>`;
+}
+
+function renderInv() {
+  const inv = readInv(save, house), q = $("q").value.trim().toLowerCase(), nz = $("nz").checked;
+  const show = (lab, cur, kind, i) => (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || pending.has(house.objId + "|" + kind + "|" + i));
+  const g = inv.goods.map((x, i) => show(GOODS[i], x.r, "g", i) ? rowHTML("g", i, GOODS[i], x.r) : "").join("");
+  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
+  $("goods").innerHTML = g || `<div class="empty">Nichts gefunden.</div>`;
+  $("jobs").innerHTML = j || `<div class="empty">Nichts gefunden.</div>`;
+  $("count").textContent = pending.size ? pending.size + (pending.size === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
+  $("save").disabled = $("reset").disabled = !pending.size;
+}
+
+function setVal(kind, i, v) {
+  v = Math.max(0, Math.min(99999, Math.floor(Number(v) || 0)));
+  const inv = readInv(save, house);
+  const cur = (kind === "g" ? inv.goods : inv.jobs)[i].r;
+  const key = house.objId + "|" + kind + "|" + i;
+  if (v === cur) pending.delete(key); else pending.set(key, { w: house, kind, idx: i, value: v });
+}
+function curVal(kind, i) {
+  const p = pending.get(house.objId + "|" + kind + "|" + i);
+  if (p) return p.value;
+  const inv = readInv(save, house);
+  return (kind === "g" ? inv.goods : inv.jobs)[i].r;
+}
+
+$("file").addEventListener("change", e => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ""; });
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) load(f); });
+
+$("players").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  player = Number(b.dataset.p);
+  house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+  render();
+});
+$("houses").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  house = save.warehouses.find(w => w.objId === Number(b.dataset.h) && w.player === player); render();
+});
+for (const id of ["goods", "jobs"]) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button[data-step]"); if (!b) return;
+    const k = b.dataset.k, i = Number(b.dataset.i);
+    setVal(k, i, curVal(k, i) + Number(b.dataset.step) * (e.shiftKey ? 10 : 1)); render();
+    const inp = $("i" + k + i); if (inp) inp.focus();
+  });
+  $(id).addEventListener("change", e => {
+    const t = e.target; if (!t.matches("input")) return;
+    setVal(t.dataset.k, Number(t.dataset.i), t.value); render();
+  });
+}
+document.querySelector(".quick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-add]"); if (!b) return;
+  const n = Number(b.textContent.match(/\d+/)[0]);
+  for (const i of b.dataset.add.split(",").map(Number)) setVal("g", i, curVal("g", i) + n);
+  render();
+});
+$("q").addEventListener("input", renderInv);
+$("nz").addEventListener("change", renderInv);
+$("reset").addEventListener("click", () => { pending.clear(); msg(""); render(); });
+
+
+// ---------- SAVE-Ordner (File System Access API, Chrome/Edge, nur im Hauptfenster) ----------
+let dir = null, curFolderFile = null;
+const fsOk = "showDirectoryPicker" in window && window.self === window.top;
+const PATH = "%USERPROFILE%\\Saved Games\\Return To The Roots\\SAVE";
+function idb(mode, fn) {
+  return new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open("rttr-lager-editor", 1); } catch (e) { return rej(e); }
+    rq.onupgradeneeded = () => rq.result.createObjectStore("kv");
+    rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { try { const tx = rq.result.transaction("kv", mode); const r = fn(tx.objectStore("kv")); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); } catch (e) { rej(e); } };
+  });
+}
+const kvGet = k => idb("readonly", s => s.get(k)).catch(() => null);
+const kvSet = (k, v) => idb("readwrite", s => v === null ? s.delete(k) : s.put(v, k)).catch(() => null);
+
+async function listSaves() {
+  $("saves").hidden = false;
+  const ok = (await dir.queryPermission({ mode: "readwrite" })) === "granted";
+  $("reconnect").hidden = ok; $("refresh").hidden = !ok;
+  if (!ok) { $("sinfo").textContent = "Ordner „" + dir.name + "“ gemerkt. Der Browser braucht nach dem Neustart einmal deine Erlaubnis."; $("slist").innerHTML = ""; return; }
+  const items = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === "file" && /\.sav$/i.test(name)) { const f = await h.getFile(); items.push({ name, t: f.lastModified, size: f.size, h }); }
+  }
+  items.sort((a, b) => b.t - a.t);
+  $("sinfo").textContent = items.length + " Spielstände in „" + dir.name + "“, neueste zuerst";
+  const fmt = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  listSaves.items = items;
+  $("slist").innerHTML = items.length ? items.map((it, i) => `<button class="sv" data-i="${i}" aria-pressed="${it.name === curFolderFile}"><b title="${esc(it.name)}">${esc(it.name.replace(/\.sav$/i, ""))}</b><span>${fmt.format(new Date(it.t))} · ${(it.size / 1024).toFixed(0)} KB</span></button>`).join("") : `<div class="empty">Keine .sav-Dateien in diesem Ordner. Ist es der SAVE-Ordner?</div>`;
+}
+async function connect() {
+  try {
+    dir = await window.showDirectoryPicker({ id: "rttr-save", mode: "readwrite" });
+    await kvSet("dir", dir); await listSaves();
+  } catch (e) { if (e.name !== "AbortError") msgTop("Ordner konnte nicht verbunden werden: " + e.message); }
+}
+function msgTop(t) { $("dropInfo").textContent = t; }
+if (fsOk) {
+  $("connect").hidden = false;
+  $("tip").textContent = "Einmal den SAVE-Ordner verbinden, dann zeigt der Editor alle Spielstände an und speichert direkt dorthin. Im Ordnerfenster den kopierten Pfad oben in die Adresszeile einfügen.";
+  kvGet("dir").then(h => { if (h) { dir = h; listSaves().catch(() => {}); } });
+}
+$("connect").addEventListener("click", connect);
+$("reconnect").addEventListener("click", async () => { if ((await dir.requestPermission({ mode: "readwrite" })) === "granted") listSaves(); });
+$("refresh").addEventListener("click", () => listSaves());
+$("disconnect").addEventListener("click", async () => { dir = null; await kvSet("dir", null); $("saves").hidden = true; });
+$("slist").addEventListener("click", async e => {
+  const b = e.target.closest("button.sv"); if (!b) return;
+  if (pending.size) { msg("Du hast ungespeicherte Änderungen. Speichere oder verwirf sie, bevor du einen anderen Spielstand öffnest.", true); $("app").hidden = false; return; }
+  const it = listSaves.items[Number(b.dataset.i)];
+  await load(await it.h.getFile(), true);
+  listSaves();
+  $("app").scrollIntoView({ behavior: "smooth" });
+});
+$("copyPath").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(PATH); $("copyPath").textContent = "Kopiert"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("savePath")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("copyPath").textContent = "Markiert, mit Strg+C kopieren"; }
+  setTimeout(() => { $("copyPath").textContent = "Pfad kopieren"; }, 2500);
+});
+
+async function freeName(base) {
+  for (let n = 1; n < 1000; n++) {
+    const name = base + (n > 1 ? " " + n : "") + ".sav";
+    try { await dir.getFileHandle(name); } catch (e) { if (e.name === "NotFoundError") return name; throw e; }
+  }
+  throw new Error("Kein freier Dateiname gefunden");
+}
+
+$("save").addEventListener("click", async () => {
+  const backup = save.data.slice();
+  try {
+    applyChanges(save, [...pending.values()]);
+    const out = buildSave(save);
+    const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+    if (dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted") {
+      const name = await freeName(base);
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(out); await w.close();
+      pending.clear();
+      msg("Im SAVE-Ordner gespeichert als „" + name + "“. Du kannst den Spielstand jetzt im Spiel laden.");
+      render(); listSaves();
+      return;
+    }
+    // an embedding page may provide its own way to deliver the file (returns a message or null)
+    let note = window.rttrDeliver ? await window.rttrDeliver(base, out) : null;
+    if (!note) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
+      a.download = base + ".sav"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      note = "Gespeichert als „" + base + ".sav“. Kopiere sie in den SAVE-Ordner und lade sie im Spiel.";
+    }
+    pending.clear();
+    msg(note);
+    render();
+  } catch (e) {
+    save.data = backup;
+    msg(e && e.code === "declined" ? "Speichern abgebrochen." : "Speichern fehlgeschlagen: " + (e.message || e.code || e), true);
+  }
+});
+}
+</script>
+</body>
+</html>

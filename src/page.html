@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RttR Lager-Editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Signika:wght@500;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: handwerklich, ruhig, ein Werkzeug
+   IDEA: das Inventurbuch eines Siedler-Lagerhauses
+   PICTURE: der Bestand selbst, große Zahlen in Holzrahmen
+   COLOUR and TYPE: Waldgrün, Holz, Signalrot; Signika + Source Sans 3
+   LAYOUT: Datei oben, dann Spieler, Lager, Bestandstabellen */
+:root{color-scheme:light dark;--bg:light-dark(#f6f4ee,#14201a);--card:light-dark(#fff,#1c2b23);--ink:light-dark(#1d2a22,#e9efe9);--mute:light-dark(#5d6b62,#9fb0a5);--line:light-dark(#dcd8cc,#2e4237);--forest:#1f4a33;--wood:#a8692e;--wood2:light-dark(#f1e3d1,#3a2b1c);--red:#c8412f;--ok:#2f7d4f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Signika,system-ui,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+.band{padding:clamp(20px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--wood);outline-offset:2px}
+button.main{background:var(--forest);color:#fff;border-color:var(--forest);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--forest);color:#eef5ef}
+.top .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:center}
+.top h1{font-size:clamp(32px,4.6vw,50px)}
+.top p{margin:12px 0 0;color:#cfe0d4;max-width:60ch}
+.drop{display:grid;place-items:center;text-align:center;gap:8px;min-height:190px;padding:24px;border:2px dashed #8fb59c;border-radius:16px;background:rgba(255,255,255,.06);cursor:pointer;transition:background .2s}
+.drop:hover,.drop.over{background:rgba(255,255,255,.14)}
+.drop strong{font-family:Signika,sans-serif;font-size:22px}
+.drop small{color:#cfe0d4}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.path{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}
+@media(max-width:760px){.top .wrap{grid-template-columns:1fr}}
+.hbtn{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.top button.light{background:#eef5ef;color:var(--forest);border-color:#eef5ef;font-weight:600}
+.top button.ghost{background:transparent;color:#eef5ef;border-color:#8fb59c}
+.tip{font-size:14px}
+</style>
+<header class="band top">
+  <div class="wrap">
+    <div>
+      <h1>Lager-Editor für Return to the Roots</h1>
+      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
+      <p>Spielstände liegen unter <span class="path" id="savePath">%USERPROFILE%\Saved Games\Return To The Roots\SAVE</span></p>
+      <div class="hbtn">
+        <button id="connect" class="light" hidden>SAVE-Ordner verbinden</button>
+        <button id="copyPath" class="ghost">Pfad kopieren</button>
+      </div>
+      <p class="tip" id="tip">Tipp: Pfad kopieren, im Dateifenster unten bei „Dateiname“ mit Strg+V einfügen und Enter drücken. Dann bist du direkt im Ordner.</p>
+    </div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".sav">
+      <strong>Spielstand (.sav) hierher ziehen</strong>
+      <small id="dropInfo">oder klicken, um eine Datei auszuwählen</small>
+    </label>
+  </div>
+</header>
+
+<style>
+.saves{border-bottom:1px solid var(--line)}
+.saves h2{font-size:24px}
+.shead{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.shead span{color:var(--mute)}
+.slist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.sv{text-align:left;padding:10px 14px;display:grid;gap:2px;min-height:64px}
+.sv b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.sv span{color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
+.sv[aria-pressed=true]{border-color:var(--wood);background:var(--wood2)}
+</style>
+<section class="band saves" id="saves" hidden>
+  <div class="wrap">
+    <div class="shead">
+      <h2>Spielstände im Ordner</h2>
+      <span id="sinfo"></span>
+      <div class="hbtn" style="margin:0"><button id="reconnect" class="main" hidden>Zugriff erlauben</button><button id="refresh">Neu einlesen</button><button id="disconnect">Ordner trennen</button></div>
+    </div>
+    <div class="slist" id="slist"></div>
+  </div>
+</section>
+
+<style>
+.msg{margin:0 0 16px;padding:12px 16px;border-radius:10px;background:var(--wood2);border-left:5px solid var(--wood)}
+.msg.err{border-color:var(--red)}
+.msg:empty{display:none}
+.meta{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--mute);margin-bottom:18px}
+.meta b{color:var(--ink)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tabs button[aria-pressed=true]{background:var(--forest);color:#fff;border-color:var(--forest)}
+.houses{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px}
+.house{text-align:left;padding:12px 14px;min-height:72px;display:grid;gap:2px;border-width:2px}
+.house[aria-pressed=true]{border-color:var(--wood);background:var(--wood2)}
+.house b{font-family:Signika,sans-serif;font-size:18px}
+.house span{color:var(--mute);font-size:14px}
+.badge{display:inline-block;margin-left:6px;padding:0 7px;border-radius:9px;background:var(--wood);color:#fff;font-size:13px}
+</style>
+<main class="band" id="app" hidden>
+  <div class="wrap">
+    <p class="msg" id="msg"></p>
+    <div class="meta" id="meta"></div>
+    <h2 style="font-size:24px;margin-bottom:12px">Spieler</h2>
+    <div class="tabs" id="players"></div>
+    <h2 style="font-size:24px;margin-bottom:12px">Lager</h2>
+    <div class="houses" id="houses"></div>
+
+<style>
+.bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:16px}
+.bar .grow{flex:1 1 200px}
+.bar input[type=search]{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 4px;border-radius:8px;white-space:nowrap}
+.chk input{width:20px;height:20px}
+.count{color:var(--mute);white-space:nowrap}
+.cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start}
+@media(max-width:900px){.cols{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h3{font-size:20px;margin-bottom:10px}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.quick button{min-height:40px;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 8px;border-radius:8px}
+.row.ch{background:var(--wood2)}
+.row label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row label small{color:var(--mute)}
+.num{display:flex;align-items:center;gap:4px}
+.num input{width:78px;min-height:40px;text-align:right;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+.num button{min-height:40px;width:36px;padding:0;font-size:18px}
+.was{font-size:13px;color:var(--wood);font-variant-numeric:tabular-nums;min-width:3ch;text-align:right}
+.empty{color:var(--mute);padding:8px}
+.note{color:var(--mute);font-size:14px;margin-top:20px;max-width:80ch}
+</style>
+    <div class="bar">
+      <div class="grow"><input type="search" id="q" placeholder="Ware oder Beruf suchen" aria-label="Suchen"></div>
+      <label class="chk"><input type="checkbox" id="nz"> nur vorhandene</label>
+      <span class="count" id="count">Keine Änderungen</span>
+      <button id="reset" disabled>Verwerfen</button>
+      <button id="save" class="main" disabled>Speichern</button>
+    </div>
+    <div class="cols">
+      <section class="panel">
+        <h3>Waren</h3>
+        <div class="quick">
+          <button data-add="22,23,24">+100 Holz, Bretter, Steine</button>
+          <button data-add="19,20,32">+50 Nahrung</button>
+          <button data-add="1,2,3,4,5,6,7,8,9,12,13,14">+5 je Werkzeug</button>
+        </div>
+        <div class="grid" id="goods"></div>
+      </section>
+      <section class="panel">
+        <h3>Personen</h3>
+        <div class="grid" id="jobs"></div>
+      </section>
+    </div>
+    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb etwa 2 MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
+  </div>
+</main>
+
+<script>
+/*CORE*/
+</script>
+<!--EXTRA-->
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let save = null, fileName = "", player = null, house = null;
+const pending = new Map(); // key "objId|g|idx" -> {w,kind,idx,value}
+
+function msg(t, err) { $("msg").textContent = t || ""; $("msg").className = "msg" + (err ? " err" : ""); }
+
+async function load(f, fromFolder) {
+  curFolderFile = fromFolder ? f.name : null;
+  $("dropInfo").textContent = "Lese " + f.name + " …";
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    save = parseSave(buf); fileName = f.name; pending.clear();
+    if (!save.warehouses.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
+    const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
+    player = pls[0]; house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+    $("app").hidden = false; $("dropInfo").textContent = f.name + " geladen. Andere Datei? Hier klicken.";
+    msg("");
+    render();
+  } catch (e) {
+    $("app").hidden = false; $("dropInfo").textContent = "Fehler beim Lesen";
+    msg("Konnte die Datei nicht lesen: " + e.message, true);
+    $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
+    save = null;
+  }
+}
+
+function pname(p) {
+  const pls = [...new Set(save.warehouses.map(w => w.player))];
+  const useNames = save.names.length > Math.max(...pls);
+  return "Spieler " + (p + 1) + (useNames && save.names[p] ? " · " + save.names[p] : "");
+}
+
+function render() {
+  const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
+  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager gefunden <b>${save.warehouses.length}</b></span>`;
+  $("players").innerHTML = pls.map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
+  const hs = save.warehouses.filter(w => w.player === player).sort((a, b) => (a.type === "Hauptquartier" ? -1 : 0) - (b.type === "Hauptquartier" ? -1 : 0));
+  $("houses").innerHTML = hs.map(w => {
+    const n = [...pending.values()].filter(c => c.w === w).length;
+    const inv = readInv(save, w);
+    return `<button class="house" data-h="${w.objId}" aria-pressed="${w === house}"><b>${w.type}${n ? `<span class="badge">${n}</span>` : ""}</b><span>Position ${w.x} / ${w.y}</span><span>Holz ${inv.goods[22].r} · Bretter ${inv.goods[23].r} · Steine ${inv.goods[24].r}</span></button>`;
+  }).join("");
+  if (save.globals[player] === undefined) msg("Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager; im Spiel kann die Statistik dann abweichen.", true);
+  else if ($("msg").classList.contains("err") && !$("msg").textContent.startsWith("Konnte")) msg("");
+  renderInv();
+}
+
+function rowHTML(kind, i, label, cur) {
+  const key = house.objId + "|" + kind + "|" + i;
+  const p = pending.get(key);
+  const val = p ? p.value : cur;
+  return `<div class="row${p ? " ch" : ""}"><label for="i${kind}${i}" title="${esc(label)}">${esc(label)}</label><div class="num"><span class="was">${p ? cur + "→" : ""}</span><button data-step="-1" data-k="${kind}" data-i="${i}" aria-label="${esc(label)} weniger">−</button><input id="i${kind}${i}" inputmode="numeric" data-k="${kind}" data-i="${i}" value="${val}"><button data-step="1" data-k="${kind}" data-i="${i}" aria-label="${esc(label)} mehr">+</button></div></div>`;
+}
+
+function renderInv() {
+  const inv = readInv(save, house), q = $("q").value.trim().toLowerCase(), nz = $("nz").checked;
+  const show = (lab, cur, kind, i) => (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || pending.has(house.objId + "|" + kind + "|" + i));
+  const g = inv.goods.map((x, i) => show(GOODS[i], x.r, "g", i) ? rowHTML("g", i, GOODS[i], x.r) : "").join("");
+  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
+  $("goods").innerHTML = g || `<div class="empty">Nichts gefunden.</div>`;
+  $("jobs").innerHTML = j || `<div class="empty">Nichts gefunden.</div>`;
+  $("count").textContent = pending.size ? pending.size + (pending.size === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
+  $("save").disabled = $("reset").disabled = !pending.size;
+}
+
+function setVal(kind, i, v) {
+  v = Math.max(0, Math.min(99999, Math.floor(Number(v) || 0)));
+  const inv = readInv(save, house);
+  const cur = (kind === "g" ? inv.goods : inv.jobs)[i].r;
+  const key = house.objId + "|" + kind + "|" + i;
+  if (v === cur) pending.delete(key); else pending.set(key, { w: house, kind, idx: i, value: v });
+}
+function curVal(kind, i) {
+  const p = pending.get(house.objId + "|" + kind + "|" + i);
+  if (p) return p.value;
+  const inv = readInv(save, house);
+  return (kind === "g" ? inv.goods : inv.jobs)[i].r;
+}
+
+$("file").addEventListener("change", e => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ""; });
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) load(f); });
+
+$("players").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  player = Number(b.dataset.p);
+  house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+  render();
+});
+$("houses").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  house = save.warehouses.find(w => w.objId === Number(b.dataset.h) && w.player === player); render();
+});
+for (const id of ["goods", "jobs"]) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button[data-step]"); if (!b) return;
+    const k = b.dataset.k, i = Number(b.dataset.i);
+    setVal(k, i, curVal(k, i) + Number(b.dataset.step) * (e.shiftKey ? 10 : 1)); render();
+    const inp = $("i" + k + i); if (inp) inp.focus();
+  });
+  $(id).addEventListener("change", e => {
+    const t = e.target; if (!t.matches("input")) return;
+    setVal(t.dataset.k, Number(t.dataset.i), t.value); render();
+  });
+}
+document.querySelector(".quick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-add]"); if (!b) return;
+  const n = Number(b.textContent.match(/\d+/)[0]);
+  for (const i of b.dataset.add.split(",").map(Number)) setVal("g", i, curVal("g", i) + n);
+  render();
+});
+$("q").addEventListener("input", renderInv);
+$("nz").addEventListener("change", renderInv);
+$("reset").addEventListener("click", () => { pending.clear(); msg(""); render(); });
+
+
+// ---------- SAVE-Ordner (File System Access API, Chrome/Edge, nur im Hauptfenster) ----------
+let dir = null, curFolderFile = null;
+const fsOk = "showDirectoryPicker" in window && window.self === window.top;
+const PATH = "%USERPROFILE%\\Saved Games\\Return To The Roots\\SAVE";
+function idb(mode, fn) {
+  return new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open("rttr-lager-editor", 1); } catch (e) { return rej(e); }
+    rq.onupgradeneeded = () => rq.result.createObjectStore("kv");
+    rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { try { const tx = rq.result.transaction("kv", mode); const r = fn(tx.objectStore("kv")); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); } catch (e) { rej(e); } };
+  });
+}
+const kvGet = k => idb("readonly", s => s.get(k)).catch(() => null);
+const kvSet = (k, v) => idb("readwrite", s => v === null ? s.delete(k) : s.put(v, k)).catch(() => null);
+
+async function listSaves() {
+  $("saves").hidden = false;
+  const ok = (await dir.queryPermission({ mode: "readwrite" })) === "granted";
+  $("reconnect").hidden = ok; $("refresh").hidden = !ok;
+  if (!ok) { $("sinfo").textContent = "Ordner „" + dir.name + "“ gemerkt. Der Browser braucht nach dem Neustart einmal deine Erlaubnis."; $("slist").innerHTML = ""; return; }
+  const items = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === "file" && /\.sav$/i.test(name)) { const f = await h.getFile(); items.push({ name, t: f.lastModified, size: f.size, h }); }
+  }
+  items.sort((a, b) => b.t - a.t);
+  $("sinfo").textContent = items.length + " Spielstände in „" + dir.name + "“, neueste zuerst";
+  const fmt = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  listSaves.items = items;
+  $("slist").innerHTML = items.length ? items.map((it, i) => `<button class="sv" data-i="${i}" aria-pressed="${it.name === curFolderFile}"><b title="${esc(it.name)}">${esc(it.name.replace(/\.sav$/i, ""))}</b><span>${fmt.format(new Date(it.t))} · ${(it.size / 1024).toFixed(0)} KB</span></button>`).join("") : `<div class="empty">Keine .sav-Dateien in diesem Ordner. Ist es der SAVE-Ordner?</div>`;
+}
+async function connect() {
+  try {
+    dir = await window.showDirectoryPicker({ id: "rttr-save", mode: "readwrite" });
+    await kvSet("dir", dir); await listSaves();
+  } catch (e) { if (e.name !== "AbortError") msgTop("Ordner konnte nicht verbunden werden: " + e.message); }
+}
+function msgTop(t) { $("dropInfo").textContent = t; }
+if (fsOk) {
+  $("connect").hidden = false;
+  $("tip").textContent = "Einmal den SAVE-Ordner verbinden, dann zeigt der Editor alle Spielstände an und speichert direkt dorthin. Im Ordnerfenster den kopierten Pfad oben in die Adresszeile einfügen.";
+  kvGet("dir").then(h => { if (h) { dir = h; listSaves().catch(() => {}); } });
+}
+$("connect").addEventListener("click", connect);
+$("reconnect").addEventListener("click", async () => { if ((await dir.requestPermission({ mode: "readwrite" })) === "granted") listSaves(); });
+$("refresh").addEventListener("click", () => listSaves());
+$("disconnect").addEventListener("click", async () => { dir = null; await kvSet("dir", null); $("saves").hidden = true; });
+$("slist").addEventListener("click", async e => {
+  const b = e.target.closest("button.sv"); if (!b) return;
+  if (pending.size) { msg("Du hast ungespeicherte Änderungen. Speichere oder verwirf sie, bevor du einen anderen Spielstand öffnest.", true); $("app").hidden = false; return; }
+  const it = listSaves.items[Number(b.dataset.i)];
+  await load(await it.h.getFile(), true);
+  listSaves();
+  $("app").scrollIntoView({ behavior: "smooth" });
+});
+$("copyPath").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(PATH); $("copyPath").textContent = "Kopiert"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("savePath")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("copyPath").textContent = "Markiert, mit Strg+C kopieren"; }
+  setTimeout(() => { $("copyPath").textContent = "Pfad kopieren"; }, 2500);
+});
+
+async function freeName(base) {
+  for (let n = 1; n < 1000; n++) {
+    const name = base + (n > 1 ? " " + n : "") + ".sav";
+    try { await dir.getFileHandle(name); } catch (e) { if (e.name === "NotFoundError") return name; throw e; }
+  }
+  throw new Error("Kein freier Dateiname gefunden");
+}
+
+$("save").addEventListener("click", async () => {
+  const backup = save.data.slice();
+  try {
+    applyChanges(save, [...pending.values()]);
+    const out = buildSave(save);
+    const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+    if (dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted") {
+      const name = await freeName(base);
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(out); await w.close();
+      pending.clear();
+      msg("Im SAVE-Ordner gespeichert als „" + name + "“. Du kannst den Spielstand jetzt im Spiel laden.");
+      render(); listSaves();
+      return;
+    }
+    // an embedding page may provide its own way to deliver the file (returns a message or null)
+    let note = window.rttrDeliver ? await window.rttrDeliver(base, out) : null;
+    if (!note) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
+      a.download = base + ".sav"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      note = "Gespeichert als „" + base + ".sav“. Kopiere sie in den SAVE-Ordner und lade sie im Spiel.";
+    }
+    pending.clear();
+    msg(note);
+    render();
+  } catch (e) {
+    save.data = backup;
+    msg(e && e.code === "declined" ? "Speichern abgebrochen." : "Speichern fehlgeschlagen: " + (e.message || e.code || e), true);
+  }
+});
+}
+</script>
+</body>
+</html>
