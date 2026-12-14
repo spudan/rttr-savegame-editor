@@ -50,7 +50,7 @@ button:disabled{opacity:.45;cursor:default}
   <div class="wrap">
     <div>
       <h1>Lager-Editor für Return to the Roots</h1>
-      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
+      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Für die Militärgebäude kannst du Münz- und Rüstungszufuhr für alle auf einmal umschalten oder sie auffüllen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
       <p>Spielstände liegen unter <span class="path" id="savePath">%USERPROFILE%\Saved Games\Return To The Roots\SAVE</span></p>
       <div class="hbtn">
         <button id="connect" class="light" hidden>SAVE-Ordner verbinden</button>
@@ -106,11 +106,43 @@ button:disabled{opacity:.45;cursor:default}
 <main class="band" id="app" hidden>
   <div class="wrap">
     <p class="msg" id="msg"></p>
+    <p class="msg err" id="warn"></p>
     <div class="meta" id="meta"></div>
     <h2 style="font-size:24px;margin-bottom:12px">Spieler</h2>
     <div class="tabs" id="players"></div>
-    <h2 style="font-size:24px;margin-bottom:12px">Lager</h2>
+    <h2 style="font-size:24px;margin-bottom:12px" id="housesHead">Lager</h2>
     <div class="houses" id="houses"></div>
+
+<style>
+.mil{margin-bottom:24px}
+.milsum{margin:0 0 14px;color:var(--mute)}
+.milsum b{color:var(--ink)}
+.milrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.milrow b{min-width:7.5em;font-family:Signika,sans-serif}
+.milrow button{min-height:40px;font-size:15px}
+.milrow small{color:var(--mute);flex-basis:100%}
+.mil details{margin-top:12px}
+.mil summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.mtable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.mtable th{text-align:left;font-weight:600;color:var(--mute);font-size:14px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.mtable td{padding:4px 8px;border-bottom:1px solid var(--line)}
+.mtable tr.ch td{background:var(--wood2)}
+.mtable label{display:inline-flex;align-items:center;gap:6px;min-height:40px}
+.mtable input{width:20px;height:20px}
+.mtable button{min-height:36px;padding:0 10px;font-size:14px}
+.mtable .full{color:var(--mute)}
+.tscroll{overflow-x:auto}
+</style>
+    <section class="panel mil" id="milPanel" hidden>
+      <h3>Militärgebäude</h3>
+      <p class="milsum" id="milSum"></p>
+      <div id="milCtl">
+        <div class="milrow"><b>Münzen</b><button data-all="coinsOn" data-v="1">Zufuhr für alle an</button><button data-all="coinsOn" data-v="0">Zufuhr für alle aus</button><button data-all="coins">Alle auffüllen</button></div>
+        <div class="milrow" id="armorRow"><b>Rüstungen</b><button data-all="armorOn" data-v="1">Zufuhr für alle an</button><button data-all="armorOn" data-v="0">Zufuhr für alle aus</button><button data-all="armor">Alle auffüllen</button></div>
+        <p class="note" id="milNote" style="margin-top:4px"></p>
+        <details id="milDetails"><summary id="milSummary">Einzelne Gebäude</summary><div class="tscroll"><table class="mtable"><thead id="milHead"></thead><tbody id="milList"></tbody></table></div></details>
+      </div>
+    </section>
 
 <style>
 .bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:16px}
@@ -159,7 +191,8 @@ button:disabled{opacity:.45;cursor:default}
         <div class="grid" id="jobs"></div>
       </section>
     </div>
-    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb etwa 2 MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
+
+    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb mehrere MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
   </div>
 </main>
 
@@ -173,49 +206,68 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let save = null, fileName = "", player = null, house = null;
 const pending = new Map(); // key "objId|g|idx" -> {w,kind,idx,value}
+const milPending = new Map(); // objId -> {m, coinsOn?, armorOn?, coins?, armor?}
+// never kept in a warehouse: empty water, non-Roman shields (stored as Roman), boat carriers (helper + boat)
+const HIDE_G = new Set([10, 25, 26, 34]), HIDE_J = new Set([30]);
+const GLABEL = i => i === 21 ? "Schild (alle Völker)" : GOODS[i];
 
 function msg(t, err) { $("msg").textContent = t || ""; $("msg").className = "msg" + (err ? " err" : ""); }
+function warn(t) { $("warn").textContent = t || ""; }
+function nChanges() { let n = pending.size; for (const c of milPending.values()) n += Object.keys(c).length - 1; return n; }
+function players() { return [...new Set([...save.warehouses, ...save.military].map(w => w.player))].sort((a, b) => a - b); }
+function pickHouse() { house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player) || null; }
+function clearView() {
+  $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
+  $("milPanel").hidden = true; warn(""); updateBar();
+}
 
 async function load(f, fromFolder) {
-  curFolderFile = fromFolder ? f.name : null;
+  if (nChanges() && !confirm("Du hast ungespeicherte Änderungen. Verwerfen und „" + f.name + "“ öffnen?")) return false;
   $("dropInfo").textContent = "Lese " + f.name + " …";
   await new Promise(r => setTimeout(r, 30));
+  pending.clear(); milPending.clear();
   try {
     const buf = new Uint8Array(await f.arrayBuffer());
-    save = parseSave(buf); fileName = f.name; pending.clear();
-    if (!save.warehouses.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
-    const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
-    player = pls[0]; house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+    const s = parseSave(buf);
+    if (!s.warehouses.length && !s.military.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
+    save = s; fileName = f.name; curFolderFile = fromFolder ? f.name : null;
+    player = players()[0]; pickHouse();
     $("app").hidden = false; $("dropInfo").textContent = f.name + " geladen. Andere Datei? Hier klicken.";
     msg("");
     render();
   } catch (e) {
+    save = null; curFolderFile = null;
     $("app").hidden = false; $("dropInfo").textContent = "Fehler beim Lesen";
     msg("Konnte die Datei nicht lesen: " + e.message, true);
-    $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
-    save = null;
+    clearView();
   }
+  return true;
 }
 
 function pname(p) {
-  const pls = [...new Set(save.warehouses.map(w => w.player))];
-  const useNames = save.names.length > Math.max(...pls);
-  return "Spieler " + (p + 1) + (useNames && save.names[p] ? " · " + save.names[p] : "");
+  const n = save.slots ? save.slots[p] : (save.names.length > Math.max(...players()) ? save.names[p] : null);
+  return "Spieler " + (p + 1) + (n ? " · " + n : "");
 }
 
 function render() {
-  const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
-  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager gefunden <b>${save.warehouses.length}</b></span>`;
-  $("players").innerHTML = pls.map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
+  if (!save) return;
+  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager <b>${save.warehouses.length}</b></span><span>Militärgebäude <b>${save.military.length}</b></span>`;
+  $("players").innerHTML = players().map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
   const hs = save.warehouses.filter(w => w.player === player).sort((a, b) => (a.type === "Hauptquartier" ? -1 : 0) - (b.type === "Hauptquartier" ? -1 : 0));
-  $("houses").innerHTML = hs.map(w => {
+  $("houses").innerHTML = hs.length ? hs.map(w => {
     const n = [...pending.values()].filter(c => c.w === w).length;
     const inv = readInv(save, w);
     return `<button class="house" data-h="${w.objId}" aria-pressed="${w === house}"><b>${w.type}${n ? `<span class="badge">${n}</span>` : ""}</b><span>Position ${w.x} / ${w.y}</span><span>Holz ${inv.goods[22].r} · Bretter ${inv.goods[23].r} · Steine ${inv.goods[24].r}</span></button>`;
-  }).join("");
-  if (save.globals[player] === undefined) msg("Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager; im Spiel kann die Statistik dann abweichen.", true);
-  else if ($("msg").classList.contains("err") && !$("msg").textContent.startsWith("Konnte")) msg("");
+  }).join("") : `<div class="empty">Dieser Spieler hat kein Lager.</div>`;
+  warn(save.globals[player] === undefined && hs.length ? "Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager bzw. Gebäude; im Spiel kann die Statistik dann abweichen." : "");
   renderInv();
+  renderMil();
+}
+
+function updateBar() {
+  const n = nChanges();
+  $("count").textContent = n ? n + (n === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
+  $("save").disabled = $("reset").disabled = !n || !save;
 }
 
 function rowHTML(kind, i, label, cur) {
@@ -226,18 +278,27 @@ function rowHTML(kind, i, label, cur) {
 }
 
 function renderInv() {
+  updateBar();
+  if (!house) { $("goods").innerHTML = $("jobs").innerHTML = `<div class="empty">Kein Lager ausgewählt.</div>`; return; }
+  const focus = document.activeElement && document.activeElement.id;
   const inv = readInv(save, house), q = $("q").value.trim().toLowerCase(), nz = $("nz").checked;
-  const show = (lab, cur, kind, i) => (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || pending.has(house.objId + "|" + kind + "|" + i));
-  const g = inv.goods.map((x, i) => show(GOODS[i], x.r, "g", i) ? rowHTML("g", i, GOODS[i], x.r) : "").join("");
-  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
+  const has = (kind, i) => pending.has(house.objId + "|" + kind + "|" + i);
+  const show = (lab, cur, kind, i, hide) => (cur > 0 || has(kind, i) || !hide.has(i)) && (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || has(kind, i));
+  const g = inv.goods.map((x, i) => show(GLABEL(i), x.r, "g", i, HIDE_G) ? rowHTML("g", i, GLABEL(i), x.r) : "").join("");
+  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i, HIDE_J) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
   $("goods").innerHTML = g || `<div class="empty">Nichts gefunden.</div>`;
   $("jobs").innerHTML = j || `<div class="empty">Nichts gefunden.</div>`;
-  $("count").textContent = pending.size ? pending.size + (pending.size === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
-  $("save").disabled = $("reset").disabled = !pending.size;
+  if (focus && /^i[gj]\d+$/.test(focus) && $(focus)) $(focus).focus();
 }
 
+// accepts "1.000", "1 000"; anything else that is not a whole number keeps the old value
+function parseCount(v) {
+  const t = String(v).trim().replace(/[.\s']/g, "");
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
 function setVal(kind, i, v) {
-  v = Math.max(0, Math.min(99999, Math.floor(Number(v) || 0)));
+  if (v === null) return;
+  v = Math.max(0, Math.min(99999, Math.floor(v)));
   const inv = readInv(save, house);
   const cur = (kind === "g" ? inv.goods : inv.jobs)[i].r;
   const key = house.objId + "|" + kind + "|" + i;
@@ -250,6 +311,71 @@ function curVal(kind, i) {
   return (kind === "g" ? inv.goods : inv.jobs)[i].r;
 }
 
+// ---------- Militärgebäude ----------
+function milState(m) {
+  const st = readMil(save, m), p = milPending.get(m.objId) || {};
+  return { cur: st, coinsOn: p.coinsOn ?? st.coinsOn, armorOn: p.armorOn ?? st.armorOn, coins: p.coins ?? st.coins, armor: p.armor ?? st.armor, changed: !!milPending.get(m.objId) };
+}
+function milSet(m, key, v) {
+  const st = readMil(save, m);
+  const p = milPending.get(m.objId) || { m };
+  if (st[key] === v) delete p[key]; else p[key] = v;
+  if (Object.keys(p).length > 1) milPending.set(m.objId, p); else milPending.delete(m.objId);
+}
+function renderMil() {
+  const ms = save.military.filter(m => m.player === player).sort((a, b) => b.size - a.size || a.y - b.y || a.x - b.x);
+  const panel = $("milPanel");
+  panel.hidden = !ms.length && save.gdVersion >= 12;
+  if (save.gdVersion < 12) { panel.hidden = false; $("milCtl").hidden = true; $("milSum").textContent = "Militärgebäude werden erst ab Spieldaten-Version 12 unterstützt."; return; }
+  $("milCtl").hidden = false;
+  if (!ms.length) return;
+  const arm = save.leather, sts = ms.map(m => [m, milState(m)]);
+  const types = {};
+  for (const m of ms) types[m.type] = (types[m.type] || 0) + 1;
+  const sum = (f) => sts.reduce((a, [m, s]) => a + f(m, s), 0);
+  const typeList = ["Festung", "Wachturm", "Wachstube", "Baracke"].filter(t => types[t]).map(t => types[t] + " " + (types[t] === 1 ? t : { Festung: "Festungen", Wachturm: "Wachtürme", Wachstube: "Wachstuben", Baracke: "Baracken" }[t])).join(", ");
+  $("milSum").innerHTML = `<b>${ms.length}</b> Gebäude (${esc(typeList)}) · Münzzufuhr an: <b>${sum((m, s) => s.coinsOn)}</b> · Münzen drin: <b>${sum((m, s) => s.coins)}</b> von ${sum(m => m.maxCoins)}` +
+    (arm ? ` · Rüstungszufuhr an: <b>${sum((m, s) => s.armorOn)}</b> · Rüstungen drin: <b>${sum((m, s) => s.armor)}</b> von ${sum(m => m.maxArmor)}` : "");
+  $("armorRow").hidden = !arm;
+  const skipped = save.milSkipped.filter(m => m.player === player).length;
+  $("milNote").textContent = (arm ? "" : "Die Lederwirtschaft ist in dieser Partie aus, deshalb gibt es keine Rüstungen. ") +
+    "Auffüllen legt Münzen bzw. Rüstungen direkt ins Gebäude, ohne sie aus dem Lager zu nehmen; die Beförderung startet nach dem Laden von selbst. Eingeschaltete Zufuhr bestellt Nachschub, sobald im Spiel das nächste Mal Münzen verteilt werden." +
+    (skipped ? ` ${skipped} Gebäude dieses Spielers konnte ich nicht sicher lesen; sie bleiben unverändert.` : "");
+  $("milSummary").textContent = "Einzelne Gebäude (" + ms.length + ")";
+  $("milHead").innerHTML = `<tr><th>Gebäude</th><th>Position</th><th>Münzen</th><th>Zufuhr</th>${arm ? "<th>Rüstungen</th><th>Zufuhr</th>" : ""}</tr>`;
+  if (!$("milDetails").open) { $("milList").innerHTML = ""; return; }
+  const focus = document.activeElement && document.activeElement.id;
+  $("milList").innerHTML = sts.map(([m, s]) => {
+    const cell = (k, n, max, on, onKey, label) => `<td>${n}/${max}${s.cur[k] !== n ? ` <span class="was">(${s.cur[k]})</span>` : ""} ${n < max ? `<button data-fill="${k}" data-o="${m.objId}" aria-label="${label} auffüllen, ${esc(m.type)} ${m.x}/${m.y}">füllen</button>` : `<span class="full">voll</span>`}</td>` +
+      `<td><label><input type="checkbox" id="mc${onKey}${m.objId}" data-on="${onKey}" data-o="${m.objId}"${on ? " checked" : ""}> an</label></td>`;
+    return `<tr class="${s.changed ? "ch" : ""}"><td>${esc(m.type)}${s.cur.newBuilt ? " <small>(unbesetzt)</small>" : ""}</td><td>${m.x} / ${m.y}</td>` +
+      cell("coins", s.coins, m.maxCoins, s.coinsOn, "coinsOn", "Münzen") + (arm ? cell("armor", s.armor, m.maxArmor, s.armorOn, "armorOn", "Rüstungen") : "") + "</tr>";
+  }).join("");
+  if (focus && /^mc/.test(focus) && $(focus)) $(focus).focus();
+}
+function milById(id) { return save.military.find(m => m.objId === id && m.player === player); }
+
+$("milCtl").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !save) return;
+  const ms = save.military.filter(m => m.player === player);
+  if (b.dataset.all) {
+    const k = b.dataset.all;
+    for (const m of ms) {
+      if (k === "coinsOn" || k === "armorOn") milSet(m, k, b.dataset.v === "1");
+      else milSet(m, k, k === "coins" ? m.maxCoins : m.maxArmor);
+    }
+  } else if (b.dataset.fill) {
+    const m = milById(Number(b.dataset.o)), k = b.dataset.fill;
+    milSet(m, k, k === "coins" ? m.maxCoins : m.maxArmor);
+  } else return;
+  render();
+});
+$("milCtl").addEventListener("change", e => {
+  const t = e.target; if (!t.matches("input[data-on]") || !save) return;
+  milSet(milById(Number(t.dataset.o)), t.dataset.on, t.checked); render();
+});
+$("milDetails").addEventListener("toggle", () => { if (save) renderMil(); });
+
 $("file").addEventListener("change", e => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
 drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
@@ -257,36 +383,34 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) load(f); });
 
 $("players").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  player = Number(b.dataset.p);
-  house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
-  render();
+  const b = e.target.closest("button"); if (!b || !save) return;
+  player = Number(b.dataset.p); pickHouse(); render();
 });
 $("houses").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button"); if (!b || !save) return;
   house = save.warehouses.find(w => w.objId === Number(b.dataset.h) && w.player === player); render();
 });
 for (const id of ["goods", "jobs"]) {
   $(id).addEventListener("click", e => {
-    const b = e.target.closest("button[data-step]"); if (!b) return;
+    const b = e.target.closest("button[data-step]"); if (!b || !house) return;
     const k = b.dataset.k, i = Number(b.dataset.i);
     setVal(k, i, curVal(k, i) + Number(b.dataset.step) * (e.shiftKey ? 10 : 1)); render();
     const inp = $("i" + k + i); if (inp) inp.focus();
   });
   $(id).addEventListener("change", e => {
-    const t = e.target; if (!t.matches("input")) return;
-    setVal(t.dataset.k, Number(t.dataset.i), t.value); render();
+    const t = e.target; if (!t.matches("input") || !house) return;
+    setVal(t.dataset.k, Number(t.dataset.i), parseCount(t.value)); render();
   });
 }
 document.querySelector(".quick").addEventListener("click", e => {
-  const b = e.target.closest("button[data-add]"); if (!b) return;
+  const b = e.target.closest("button[data-add]"); if (!b || !house) return;
   const n = Number(b.textContent.match(/\d+/)[0]);
   for (const i of b.dataset.add.split(",").map(Number)) setVal("g", i, curVal("g", i) + n);
   render();
 });
-$("q").addEventListener("input", renderInv);
-$("nz").addEventListener("change", renderInv);
-$("reset").addEventListener("click", () => { pending.clear(); msg(""); render(); });
+$("q").addEventListener("input", () => { if (save) renderInv(); });
+$("nz").addEventListener("change", () => { if (save) renderInv(); });
+$("reset").addEventListener("click", () => { pending.clear(); milPending.clear(); msg(""); render(); });
 
 
 // ---------- SAVE-Ordner (File System Access API, Chrome/Edge, nur im Hauptfenster) ----------
@@ -337,9 +461,8 @@ $("refresh").addEventListener("click", () => listSaves());
 $("disconnect").addEventListener("click", async () => { dir = null; await kvSet("dir", null); $("saves").hidden = true; });
 $("slist").addEventListener("click", async e => {
   const b = e.target.closest("button.sv"); if (!b) return;
-  if (pending.size) { msg("Du hast ungespeicherte Änderungen. Speichere oder verwirf sie, bevor du einen anderen Spielstand öffnest.", true); $("app").hidden = false; return; }
   const it = listSaves.items[Number(b.dataset.i)];
-  await load(await it.h.getFile(), true);
+  if (!(await load(await it.h.getFile(), true))) return;
   listSaves();
   $("app").scrollIntoView({ behavior: "smooth" });
 });
@@ -357,19 +480,58 @@ async function freeName(base) {
   throw new Error("Kein freier Dateiname gefunden");
 }
 
+// re-reads the written file and checks every intended change, before anything is written
+function verifyResult(out, wChanges, mChanges) {
+  const check = parseSave(out);
+  if (check.warehouses.length !== save.warehouses.length || check.military.length !== save.military.length)
+    throw new Error("Selbstprüfung fehlgeschlagen: Gebäude im Ergebnis nicht wiedergefunden.");
+  for (const c of wChanges) {
+    const w = check.warehouses.find(x => x.objId === c.w.objId);
+    const inv = w && readInv(check, w);
+    if (!inv || (c.kind === "g" ? inv.goods : inv.jobs)[c.idx].r !== c.value) throw new Error("Selbstprüfung fehlgeschlagen bei " + c.w.type + " " + c.w.x + "/" + c.w.y + ".");
+  }
+  for (const c of mChanges) {
+    const m = check.military.find(x => x.objId === c.m.objId);
+    const st = m && readMil(check, m);
+    const bad = !st || ["coinsOn", "armorOn", "coins", "armor"].some(k => c[k] !== undefined && st[k] !== c[k]) ||
+      (c.coins > 0 && !st.upgEv) || (c.armor > 0 && !st.armorUpEv);
+    if (bad) throw new Error("Selbstprüfung fehlgeschlagen bei " + c.m.type + " " + c.m.x + "/" + c.m.y + ".");
+  }
+  return check;
+}
+function adopt(check) { // continue with the saved state
+  const hid = house && house.objId;
+  save = check; pending.clear(); milPending.clear();
+  house = save.warehouses.find(w => w.objId === hid) || null;
+  if (!house) pickHouse();
+}
+
 $("save").addEventListener("click", async () => {
-  const backup = save.data.slice();
+  if (!save) return;
+  const backup = save.data, wChanges = [...pending.values()], mChanges = [...milPending.values()];
+  save.data = backup.slice();
+  let out, check;
   try {
-    applyChanges(save, [...pending.values()]);
-    const out = buildSave(save);
-    const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+    applyChanges(save, wChanges);
+    applyMilitary(save, mChanges);
+    out = buildSave(save);
+    check = verifyResult(out, wChanges, mChanges);
+  } catch (e) {
+    save.data = backup;
+    msg("Speichern abgebrochen, es wurde nichts geschrieben: " + e.message, true);
+    return;
+  }
+  save.data = backup;
+  const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+  try {
     if (dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted") {
       const name = await freeName(base);
-      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-      await w.write(out); await w.close();
-      pending.clear();
+      const fh = await dir.getFileHandle(name, { create: true });
+      try { const w = await fh.createWritable(); await w.write(out); await w.close(); }
+      catch (e) { try { await dir.removeEntry(name); } catch (e2) { /* keep the original error */ } throw e; }
+      adopt(check); render();
       msg("Im SAVE-Ordner gespeichert als „" + name + "“. Du kannst den Spielstand jetzt im Spiel laden.");
-      render(); listSaves();
+      listSaves();
       return;
     }
     // an embedding page may provide its own way to deliver the file (returns a message or null)
@@ -381,11 +543,9 @@ $("save").addEventListener("click", async () => {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       note = "Gespeichert als „" + base + ".sav“. Kopiere sie in den SAVE-Ordner und lade sie im Spiel.";
     }
-    pending.clear();
+    adopt(check); render();
     msg(note);
-    render();
   } catch (e) {
-    save.data = backup;
     msg(e && e.code === "declined" ? "Speichern abgebrochen." : "Speichern fehlgeschlagen: " + (e.message || e.code || e), true);
   }
 });

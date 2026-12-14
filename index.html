@@ -50,7 +50,7 @@ button:disabled{opacity:.45;cursor:default}
   <div class="wrap">
     <div>
       <h1>Lager-Editor für Return to the Roots</h1>
-      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
+      <p>Öffne einen Spielstand, wähle Spieler und Lager und ändere Waren und Personen. Für die Militärgebäude kannst du Münz- und Rüstungszufuhr für alle auf einmal umschalten oder sie auffüllen. Gespeichert wird eine neue Datei, dein Original bleibt unberührt.</p>
       <p>Spielstände liegen unter <span class="path" id="savePath">%USERPROFILE%\Saved Games\Return To The Roots\SAVE</span></p>
       <div class="hbtn">
         <button id="connect" class="light" hidden>SAVE-Ordner verbinden</button>
@@ -106,11 +106,43 @@ button:disabled{opacity:.45;cursor:default}
 <main class="band" id="app" hidden>
   <div class="wrap">
     <p class="msg" id="msg"></p>
+    <p class="msg err" id="warn"></p>
     <div class="meta" id="meta"></div>
     <h2 style="font-size:24px;margin-bottom:12px">Spieler</h2>
     <div class="tabs" id="players"></div>
-    <h2 style="font-size:24px;margin-bottom:12px">Lager</h2>
+    <h2 style="font-size:24px;margin-bottom:12px" id="housesHead">Lager</h2>
     <div class="houses" id="houses"></div>
+
+<style>
+.mil{margin-bottom:24px}
+.milsum{margin:0 0 14px;color:var(--mute)}
+.milsum b{color:var(--ink)}
+.milrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.milrow b{min-width:7.5em;font-family:Signika,sans-serif}
+.milrow button{min-height:40px;font-size:15px}
+.milrow small{color:var(--mute);flex-basis:100%}
+.mil details{margin-top:12px}
+.mil summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.mtable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.mtable th{text-align:left;font-weight:600;color:var(--mute);font-size:14px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.mtable td{padding:4px 8px;border-bottom:1px solid var(--line)}
+.mtable tr.ch td{background:var(--wood2)}
+.mtable label{display:inline-flex;align-items:center;gap:6px;min-height:40px}
+.mtable input{width:20px;height:20px}
+.mtable button{min-height:36px;padding:0 10px;font-size:14px}
+.mtable .full{color:var(--mute)}
+.tscroll{overflow-x:auto}
+</style>
+    <section class="panel mil" id="milPanel" hidden>
+      <h3>Militärgebäude</h3>
+      <p class="milsum" id="milSum"></p>
+      <div id="milCtl">
+        <div class="milrow"><b>Münzen</b><button data-all="coinsOn" data-v="1">Zufuhr für alle an</button><button data-all="coinsOn" data-v="0">Zufuhr für alle aus</button><button data-all="coins">Alle auffüllen</button></div>
+        <div class="milrow" id="armorRow"><b>Rüstungen</b><button data-all="armorOn" data-v="1">Zufuhr für alle an</button><button data-all="armorOn" data-v="0">Zufuhr für alle aus</button><button data-all="armor">Alle auffüllen</button></div>
+        <p class="note" id="milNote" style="margin-top:4px"></p>
+        <details id="milDetails"><summary id="milSummary">Einzelne Gebäude</summary><div class="tscroll"><table class="mtable"><thead id="milHead"></thead><tbody id="milList"></tbody></table></div></details>
+      </div>
+    </section>
 
 <style>
 .bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:16px}
@@ -159,7 +191,8 @@ button:disabled{opacity:.45;cursor:default}
         <div class="grid" id="jobs"></div>
       </section>
     </div>
-    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb etwa 2 MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
+
+    <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb mehrere MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
   </div>
 </main>
 
@@ -300,23 +333,24 @@ function bunzip2(src) {
       cftab[b]++;
     }
     // undo RLE1 while walking
-    const block = new Uint8Array(count * 2 + 300);
+    // runs of 4 equal bytes plus a count byte expand up to 51x, so the buffer grows on demand
+    let block = new Uint8Array(count * 2 + 300);
+    const grow = need => { const nb = new Uint8Array(Math.max(need, block.length * 2)); nb.set(block); block = nb; };
     let bl = 0;
     let p = tt[origPtr] >>> 8;
     let last = -1, same = 0;
     for (let i = 0; i < count; i++) {
       const e = tt[p]; const b = e & 0xff; p = e >>> 8;
       if (same === 4) {
-        if (bl + b > block.length) throw new Error("bzip2: RLE");
-        for (let j = 0; j < b; j++) block[bl++] = last;
+        if (bl + b > block.length) grow(bl + b);
+        block.fill(last, bl, bl + b); bl += b;
         same = 0; last = -1;
         continue;
       }
       if (b === last) same++; else { same = 1; last = b; }
-      if (bl >= block.length) throw new Error("bzip2: RLE");
+      if (bl >= block.length) grow(bl + 1);
       block[bl++] = b;
     }
-    // block may exceed estimate: grow handled by generous size; copy
     out.push(block.subarray(0, bl)); outLen += bl;
     // clear high bits for next block
     tt.fill(0, 0, count);
@@ -360,8 +394,12 @@ function parseSave(file) {
   const nNames = u32le(file, p); p += 4;
   const names = [];
   for (let i = 0; i < nNames; i++) { r = shortString(file, p); names.push(r.s); p = r.next; }
-  p += 4; // start_gf
-  for (let k = 0; k < 2; k++) { const L = u32le(file, p); p += 4 + L; } // player data, GGS
+  const startGF = u32le(file, p); p += 4;
+  let slots = null; // player names by slot (the name list above only holds used slots)
+  try { slots = readPlayerSlots(file, p + 4, u32le(file, p), minor); } catch (e) { slots = null; }
+  { const L = u32le(file, p); p += 4 + L; } // player data
+  const addons = readAddons(file, p + 4, u32le(file, p)); // GGS
+  { const L = u32le(file, p); p += 4 + L; }
   const flagPos = p;
   const flag = u32le(file, p);
   let data;
@@ -375,10 +413,40 @@ function parseSave(file) {
   }
   if (String.fromCharCode(data[0], data[1], data[2]) !== "VER") throw new Error("Spieldaten haben unerwartetes Format.");
   const gdVersion = u32be(data, 4);
-  const save = { file, major, minor, mapName, names, flagPos, data, gdVersion };
+  const save = { file, major, minor, mapName, names, slots, flagPos, data, gdVersion, startGF, addons };
+  save.leather = gdVersion >= 12 && !!addons[ADDON_LEATHER];
   findWarehouses(save);
   findGlobals(save);
+  findMilitary(save);
   return save;
+}
+
+// player data blob: u8 count, then per slot: state (0 free, 1 human, 2 locked, 3 AI),
+// for used slots [AI type, level], name (u32 length + bytes), [portrait u32], nation, color u32, team
+function readPlayerSlots(b, p, len, minor) {
+  const end = p + len, n = b[p++], res = [];
+  for (let i = 0; i < n; i++) {
+    const st = b[p++];
+    if (st !== 1 && st !== 3) { res.push(null); continue; }
+    if (st === 3) p += 2;
+    const L = u32be(b, p); p += 4;
+    if (p + L > end) throw new Error("player data");
+    res.push((td ? td.decode(b.subarray(p, p + L)) : Buffer.from(b.subarray(p, p + L)).toString("utf8")).replace(/\0+$/, ""));
+    p += L + (minor >= 1 ? 4 : 0) + 1 + 4 + 1;
+  }
+  if (p > end) throw new Error("player data");
+  return res;
+}
+
+// GlobalGameSettings blob: 7 bytes of settings, then addon count and (id, status) pairs (big endian)
+const ADDON_LEATHER = 0x01000001;
+function readAddons(b, p, len) {
+  const res = {};
+  if (len < 11) return res;
+  const n = u32be(b, p + 7);
+  if (11 + 8 * n > len) return res;
+  for (let i = 0; i < n; i++) res[u32be(b, p + 11 + 8 * i)] = u32be(b, p + 15 + 8 * i);
+  return res;
 }
 
 function layout(v) {
@@ -479,6 +547,321 @@ function findGlobals(save) {
   for (const q in seen) if (seen[q].length > 1) for (const pl of seen[q]) delete save.globals[pl];
 }
 
+// ---------------- military buildings ----------------
+// nobMilitary layout (s25client, game data version 12..15), after the common building header:
+//   nobBaseMilitary: leave_house, leaving_event, go_out, [age < v14], troops_on_mission, aggressors,
+//                    aggressive_defenders, defender_
+//   nobMilitary:     new_built, numCoins, coinsDisabled, frontier_distance, size, capturing,
+//                    capturing_soldiers, gold_order_event, upgrade_event, ordered_troops, ordered_coins,
+//                    troops, far_away_capturers, troop_limits[5], numArmor, armorAllowed,
+//                    armor_order_event, armor_upgrade_event, ordered_armor, safety code
+// Embedded objects and events are written inline the first time they are referenced, so the parser
+// follows every possible reading and only accepts a building whose fields are unambiguous.
+const MIL_NAMES = { 1: "Baracke", 2: "Wachstube", 4: "Wachturm", 9: "Festung" }; // BuildingType
+const MIL_SIZE = { 1: 0, 2: 1, 4: 2, 9: 3 };
+const MAX_TROOPS = [2, 3, 6, 9], MAX_COINS = [1, 2, 4, 6], MAX_ARMOR = [1, 2, 4, 6];
+const GOT_MIL = 3, GOT_SOLDIER = 12, GOT_ROAD = 56, GOT_WARE = 57;
+const GOOD_COINS = 28, GOOD_ARMOR = 39;
+const EV_UPGRADE = 2, EV_ARMOR_UPGRADE = 4;
+
+function findMilitary(save) {
+  save.military = []; save.milSkipped = [];
+  if (save.gdVersion < 12) return;
+  const u = save.data, n = u.length;
+  const b8 = p => (p < n ? u[p] : 255);
+  const b16 = p => (p + 2 <= n ? u16be(u, p) : -1);
+  const b32 = p => (p + 4 <= n ? u32be(u, p) : 0xFFFFFFFF);
+  const idOk = id => id > 0 && id < 0x1000000;
+  const code = (got, id) => (0xFFFF ^ got ^ id) & 0xFFFF;
+  const LIM = 48;
+  const uniq = a => (a.length > 1 ? [...new Set(a)] : a).slice(0, LIM);
+  const step = (ps, f) => uniq(ps.flatMap(f));
+  const ageBytes = save.gdVersion < 14 ? 4 : 0;
+  const codes = codeIndex(u);
+
+  function varsize(p) {
+    let r = 0;
+    for (let i = 0; i < 5; i++) { const c = b8(p + i); r += (c & 0x7f) * 2 ** (7 * i); if (!(c & 0x80)) return [r, p + i + 1]; }
+    return null;
+  }
+  // event slot: null, an already written event, or an inline event of `owner`
+  function event(p, owner, ids) {
+    const inst = b32(p);
+    if (inst === 0) return [p + 4];
+    if (inst >= 0x10000000) return [];
+    const r = [p + 4];
+    if (b32(p + 4) === owner && (!ids || ids.includes(b32(p + 16))) && b16(p + 20) === ((0xFFFF ^ inst) & 0xFFFF)) r.push(p + 22);
+    return r;
+  }
+  // object slot: null, reference, or the object written inline. The type id follows the object id
+  // unless the slot implies it (got). Inline objects are read exactly where a reader exists,
+  // otherwise skipped to the next few occurrences of their safety code.
+  function obj(p, got, nonNull) {
+    const id = b32(p);
+    if (id === 0) return nonNull ? [] : [p + 4];
+    if (!idOk(id)) return [];
+    const r = [p + 4];
+    let g = got, body = p + 4;
+    if (!g) { g = b16(p + 4); body = p + 6; if (g < 2 || g > 80) return r; }
+    const exact = READERS[g] ? READERS[g](body, id, g) : [];
+    if (exact.length) return r.concat(exact);
+    return r.concat(codes.after(code(g, id), body, 3).map(q => q + 2));
+  }
+  // soldier figures: noFigure + nofSoldier, then the part of the concrete class
+  function soldierBody(p, id, got) {
+    if (b8(p) !== 9 || b8(p + 5) > 5) return []; // nop Figure, pos, move dir
+    const out = [];
+    for (const a of event(p + 7, id)) {
+      let q = a + 8; // pause event
+      if (b8(q) > 1) continue; q++;
+      const fs = b8(q++); if (fs > 3) continue;
+      const job = b8(q++); if (job < 21 || job > 25) continue;
+      q++; // player
+      let qs = obj(q, GOT_ROAD).map(c => c + 2); // road segment, rs_pos
+      qs = qs.filter(c => b8(c) <= 1 && b8(c + 1) <= 1 && b8(c + 2) <= 1).map(c => c + 3);
+      if (fs <= 1) qs = step(qs, c => obj(c, 0)); // goal
+      qs = qs.filter(c => b8(c) <= 1).map(c => c + 1 + (fs === 2 ? 16 : 0)); // waiting, wander state
+      if (fs !== 1 && fs !== 2) qs = step(qs, c => obj(c, 0)); // home building
+      qs = qs.map(c => c + 1); // hitpoints
+      if (got === GOT_SOLDIER) qs = step(qs, c => event(c, id)); // healing event
+      else {
+        qs = qs.filter(c => b8(c) <= 19);
+        const ends = [];
+        for (const c of qs) {
+          const st = b8(c), active = st > 1;
+          let rs = obj(c + 1, 0).map(d => d + 4); // enemy, fight spot
+          if (got === 10) { // attacker
+            if (active) {
+              rs = step(rs, d => obj(d, 0)).filter(d => b8(d) <= 1); // attacked goal, mayBeHunted
+              rs = rs.flatMap(d => { const vs = varsize(d + 1); return vs && vs[0] <= 16 ? [vs[1] + vs[0]] : []; });
+              rs = step(rs, d => obj(d, 9)).map(d => d + 2); // hunting defender, radius
+              if (st === 7) rs = step(rs, d => event(d, id));
+              rs = rs.map(d => d + 12); // harbor, ship pos, ship id
+            }
+          } else if (got === 9) { // aggressive defender
+            if (active) rs = step(step(rs, d => obj(d, 10)), d => obj(d, 0));
+          } else if (st !== 0) rs = step(rs, d => obj(d, 10)); // defender
+          ends.push(...rs);
+        }
+        qs = uniq(ends);
+      }
+      for (const c of qs) if (b16(c) === code(got, id)) out.push(c + 2);
+    }
+    return uniq(out);
+  }
+  function wareBody(q, id) {
+    if (b8(q) > 6 || b8(q + 1) > 10) return [];
+    let qs = obj(q + 2, 0).filter(c => b8(c) === GOOD_COINS || b8(c) === GOOD_ARMOR || b8(c) < 40);
+    qs = step(qs.map(c => c + 1), c => obj(c, 0)).map(c => c + 4); // type, goal, next harbor
+    return qs.filter(c => b16(c) === code(GOT_WARE, id)).map(c => c + 2);
+  }
+  const READERS = { 9: soldierBody, 10: soldierBody, 11: soldierBody, 12: soldierBody, [GOT_WARE]: wareBody };
+  function container(ps, max, item) {
+    const out = [];
+    for (const p of ps) {
+      const vs = varsize(p); if (!vs || vs[0] > max) continue;
+      let cur = [vs[1]];
+      for (let i = 0; i < vs[0] && cur.length; i++) cur = step(cur, item);
+      out.push(...cur);
+    }
+    return uniq(out);
+  }
+  // from the building type byte up to and including upgrade_event
+  function heads(b, oid) {
+    const bt = b8(b); if (!(bt in MIL_SIZE)) return [];
+    const size = MIL_SIZE[bt], nation = b8(b + 1);
+    if (nation > 4) return [];
+    const dx = b32(b + 2) | 0, dy = b32(b + 6) | 0;
+    if (Math.abs(dx) > 0x1000000 || Math.abs(dy) > 0x1000000 || b8(b + 10) > 50) return []; // door offset (1000000 = none)
+    let ps = container([b + 11], 30, p => obj(p, 0, true)); // leave_house
+    ps = step(ps, p => event(p, oid, [0]));
+    ps = ps.filter(p => b8(p) <= 1).map(p => p + 1 + ageBytes); // go_out, age
+    ps = container(ps, 100, p => obj(p, 0, true)); // troops_on_mission
+    ps = container(ps, 200, p => obj(p, 10, true)); // aggressors
+    ps = container(ps, 200, p => obj(p, 9, true)); // aggressive_defenders
+    ps = step(ps, p => obj(p, 11)); // defender_
+    const res = [];
+    for (const s of ps) {
+      if (b8(s) > 1 || b8(s + 1) > MAX_COINS[size] || b8(s + 2) > 1 || b8(s + 3) > 3 || b8(s + 4) !== size ||
+          b8(s + 5) > 1 || b32(s + 6) > 100) continue;
+      for (const g of event(s + 10, oid, [1]))
+        for (const a of event(g, oid, [EV_UPGRADE])) res.push({ s, upg: g, after: a, bt, size, nation });
+    }
+    return res;
+  }
+  // from troop_limits to the end of ordered_armor
+  function tails(t, oid, size) {
+    for (let i = 0; i < 5; i++) if (b8(t + i) > MAX_TROOPS[size]) return [];
+    if (b8(t + 5) > MAX_ARMOR[size] || b8(t + 6) > 1) return [];
+    const res = [];
+    for (const a of event(t + 7, oid, [3]))
+      for (const c of event(a, oid, [EV_ARMOR_UPGRADE]))
+        for (const e of container([c], MAX_ARMOR[size], p => obj(p, GOT_WARE, true))) res.push({ t, armUp: a, end: e });
+    return res;
+  }
+  function parseAt(b, oid) {
+    const hs = heads(b, oid);
+    if (!hs.length) return null;
+    const endCode = code(GOT_MIL, oid), found = [];
+    for (const h of hs) {
+      let qs = container([h.after], 9, p => obj(p, GOT_SOLDIER, true)); // ordered_troops
+      qs = container(qs, 6, p => obj(p, GOT_WARE, true)); // ordered_coins
+      qs = container(qs, 9, p => obj(p, GOT_SOLDIER, true)); // troops
+      qs = container(qs, 100, p => obj(p, 10, true)); // far_away_capturers
+      for (const t of qs) for (const r of tails(t, oid, h.size)) if (b16(r.end) === endCode) found.push({ h, ...r });
+    }
+    if (!found.length) return { fail: true };
+    const key = f => [f.h.s, f.h.upg, f.t, f.armUp].join();
+    if (new Set(found.map(key)).size > 1) return { fail: true, ambiguous: true };
+    return found[0];
+  }
+
+  for (let o = 0; o + 40 < n; o++) {
+    if (u[o + 4] !== 0 || u[o + 5] !== GOT_MIL || u[o + 6] !== 6) continue;
+    const oid = u32be(u, o);
+    if (!idOk(oid)) continue;
+    const x = u16be(u, o + 7), y = u16be(u, o + 9), pl = u[o + 11];
+    if (pl > 15 || x > 1024 || y > 1024) continue;
+    let routesOk = true;
+    for (let k = o + 12; k < o + 28; k++) if (u[k] !== 0) { routesOk = false; break; }
+    const rs = u32be(u, o + 28);
+    if (!routesOk || !idOk(rs)) continue;
+    // the road to the flag is either a reference (fixed offsets) or written inline (ends with its safety code)
+    let r = u32be(u, o + 32) === 0 ? parseAt(o + 36, oid) : null;
+    if (!r || r.fail) {
+      r = null;
+      for (const q of codes.after(code(GOT_ROAD, rs), o + 32, 8)) {
+        if (u32be(u, q + 2) !== 0 || !heads(q + 6, oid).length) continue;
+        r = parseAt(q + 6, oid);
+        if (!r.fail) break;
+      }
+    }
+    if (!r || r.fail) { save.milSkipped.push({ objId: oid, x, y, player: pl }); continue; }
+    const s = r.h.s, t = r.t;
+    save.military.push({
+      objId: oid, player: pl, x, y, bt: r.h.bt, type: MIL_NAMES[r.h.bt], size: r.h.size, nation: r.h.nation,
+      pNewBuilt: s, pCoins: s + 1, pCoinsOff: s + 2, pUpgEv: r.h.upg, pArmor: t + 5, pArmorOn: t + 6, pArmorUpEv: r.armUp,
+      maxCoins: MAX_COINS[r.h.size], maxArmor: MAX_ARMOR[r.h.size]
+    });
+  }
+}
+
+// positions of every 16-bit value in the data, for finding safety codes quickly
+function codeIndex(u) {
+  const n = Math.max(0, u.length - 1), start = new Uint32Array(65537);
+  for (let i = 0; i < n; i++) start[((u[i] << 8) | u[i + 1]) + 1]++;
+  for (let c = 0; c < 65536; c++) start[c + 1] += start[c];
+  const fill = start.slice(0, 65536), pos = new Uint32Array(n);
+  for (let i = 0; i < n; i++) pos[fill[(u[i] << 8) | u[i + 1]]++] = i;
+  return {
+    after(c, from, k) { // first k positions >= from holding the value c
+      let lo = start[c], hi = start[c + 1];
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (pos[mid] < from) lo = mid + 1; else hi = mid; }
+      const r = [];
+      for (let i = lo; i < start[c + 1] && r.length < k; i++) r.push(pos[i]);
+      return r;
+    }
+  };
+}
+
+function readMil(save, m) {
+  const u = save.data;
+  return {
+    newBuilt: u[m.pNewBuilt] === 1, coins: u[m.pCoins], coinsOn: u[m.pCoinsOff] === 0,
+    armor: u[m.pArmor], armorOn: u[m.pArmorOn] === 1,
+    upgEv: u32be(u, m.pUpgEv), armorUpEv: u32be(u, m.pArmorUpEv)
+  };
+}
+
+// EventManager (written after the map): u32 count, the events (references, or inline for events no
+// object points to), u32 next instance id. Every active event is written inline exactly once, so the
+// list is the one that holds exactly the inline events found elsewhere.
+function findEventManager(save) {
+  const u = save.data, n = u.length, gf = save.startGF;
+  const inlineAt = q => {
+    if (q + 22 > n) return 0;
+    const inst = u32be(u, q);
+    if (inst === 0 || inst >= 0x10000000 || u16be(u, q + 20) !== ((0xFFFF ^ inst) & 0xFFFF)) return 0;
+    const obj = u32be(u, q + 4), start = u32be(u, q + 8), len = u32be(u, q + 12);
+    return obj > 0 && obj < 0x1000000 && start <= gf && start + len > gf && len < 1000000 && u32be(u, q + 16) < 64 ? inst : 0;
+  };
+  const known = [];
+  for (let q = 0; q + 22 <= n; q++) { const inst = inlineAt(q); if (inst) known.push({ q, inst }); }
+  if (!known.length) return null;
+  const hits = [];
+  for (let p = 0; p + 8 <= n; p++) {
+    const cnt = u32be(u, p);
+    if (cnt !== known.length || p + 8 + 4 * cnt > n) continue;
+    let q = p + 4, ok = true, maxId = 0;
+    const ids = new Set();
+    for (let i = 0; i < cnt; i++) {
+      if (q + 4 > n) { ok = false; break; }
+      const inst = u32be(u, q);
+      if (inst === 0 || inst >= 0x10000000 || ids.has(inst)) { ok = false; break; }
+      ids.add(inst); if (inst > maxId) maxId = inst;
+      q += inlineAt(q) === inst ? 22 : 4;
+    }
+    if (!ok || q + 4 > n) continue;
+    const ctr = u32be(u, q);
+    if (ctr <= maxId || ctr >= 0x10000000) continue;
+    const before = known.filter(k => k.q < p);
+    if (!before.length || before.some(k => !ids.has(k.inst))) continue;
+    hits.push({ pos: p, count: cnt, end: q, ctr });
+    if (hits.length > 1) return null;
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+// changes: array of {m, coinsOn?, armorOn?, coins?, armor?}
+// Toggles are written in place. Filling a building also gives it its promotion event if it has none,
+// otherwise the game would only start promoting once the next soldier or coin arrives.
+function applyMilitary(save, changes) {
+  const u = save.data, inserts = [];
+  for (const c of changes) {
+    const m = c.m, st = readMil(save, m), gp = save.globals[m.player];
+    if (c.coinsOn !== undefined) u[m.pCoinsOff] = c.coinsOn ? 0 : 1;
+    if (c.armorOn !== undefined) u[m.pArmorOn] = c.armorOn ? 1 : 0;
+    const fills = [["coins", m.pCoins, m.maxCoins, GOOD_COINS, st.upgEv, m.pUpgEv, EV_UPGRADE],
+                   ["armor", m.pArmor, m.maxArmor, GOOD_ARMOR, st.armorUpEv, m.pArmorUpEv, EV_ARMOR_UPGRADE]];
+    for (const [k, pos, max, good, ev, evPos, evId] of fills) {
+      if (c[k] === undefined) continue;
+      const v = Math.max(0, Math.min(max, c[k])), delta = v - u[pos];
+      if (!delta) continue;
+      u[pos] = v;
+      if (gp !== undefined) { const q = gp + 4 * good; putU32be(u, q, Math.max(0, u32be(u, q) + delta)); }
+      if (v > 0 && !ev) inserts.push({ m, pos: evPos, id: evId });
+    }
+  }
+  if (!inserts.length) return;
+  const em = findEventManager(save);
+  if (!em) throw new Error("Die Ereignisliste des Spiels wurde nicht gefunden, deshalb kann ich keine Gebäude füllen.");
+  const edits = []; // {pos, del, bytes}
+  let ctr = em.ctr;
+  const refs = new Uint8Array(4 * inserts.length);
+  inserts.forEach((ins, i) => {
+    const inst = ctr++, ev = new Uint8Array(22);
+    putU32be(ev, 0, inst); putU32be(ev, 4, ins.m.objId); putU32be(ev, 8, save.startGF);
+    putU32be(ev, 12, 100 + (ins.m.objId * 7 + i * 53) % 300); putU32be(ev, 16, ins.id);
+    ev[20] = ((0xFFFF ^ inst) >> 8) & 255; ev[21] = (0xFFFF ^ inst) & 255;
+    edits.push({ pos: ins.pos, del: 4, bytes: ev });
+    putU32be(refs, 4 * i, inst);
+  });
+  putU32be(u, em.pos, em.count + inserts.length);
+  putU32be(u, em.end, ctr);
+  edits.push({ pos: em.end, del: 0, bytes: refs });
+  edits.sort((a, b) => a.pos - b.pos);
+  const out = new Uint8Array(u.length + edits.reduce((a, e) => a + e.bytes.length - e.del, 0));
+  let src = 0, dst = 0;
+  for (const e of edits) {
+    out.set(u.subarray(src, e.pos), dst); dst += e.pos - src;
+    out.set(e.bytes, dst); dst += e.bytes.length;
+    src = e.pos + e.del;
+  }
+  out.set(u.subarray(src), dst);
+  save.data = out;
+  save.reparse = true; // positions changed
+}
+
 // changes: array of {w, kind:'g'|'j', idx, value}
 function applyChanges(save, changes) {
   const u = save.data;
@@ -494,12 +877,19 @@ function applyChanges(save, changes) {
       const gq = gp + 4 * (c.kind === "g" ? c.idx : save.NG + c.idx);
       putU32be(u, gq, Math.max(0, u32be(u, gq) + delta));
     }
-    // armored soldiers must not exceed soldier count
+    // armored soldiers must not exceed soldier count (in the warehouse and in the player's total)
     if (c.kind === "j" && c.w.armPos >= 0 && c.idx >= 21 && c.idx <= 25) {
       const rank = c.idx - 21;
       const av = c.w.armPos + 4 * rank, ar = c.w.armPos + 20 + 4 * rank;
       if (u32be(u, av) > nv) putU32be(u, av, nv);
-      if (u32be(u, ar) > c.value) putU32be(u, ar, c.value);
+      const oldArmored = u32be(u, ar);
+      if (oldArmored > c.value) {
+        putU32be(u, ar, c.value);
+        if (gp !== undefined) {
+          const ga = gp + 4 * (save.NG + save.NJ + rank);
+          putU32be(u, ga, Math.max(0, u32be(u, ga) - (oldArmored - c.value)));
+        }
+      }
     }
   }
 }
@@ -514,7 +904,7 @@ function buildSave(save) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { bunzip2, parseSave, readInv, applyChanges, buildSave, GOODS, JOBS };
+if (typeof module !== "undefined") module.exports = { bunzip2, parseSave, readInv, applyChanges, buildSave, readMil, applyMilitary, findEventManager, GOODS, JOBS };
 
 </script>
 
@@ -524,49 +914,68 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let save = null, fileName = "", player = null, house = null;
 const pending = new Map(); // key "objId|g|idx" -> {w,kind,idx,value}
+const milPending = new Map(); // objId -> {m, coinsOn?, armorOn?, coins?, armor?}
+// never kept in a warehouse: empty water, non-Roman shields (stored as Roman), boat carriers (helper + boat)
+const HIDE_G = new Set([10, 25, 26, 34]), HIDE_J = new Set([30]);
+const GLABEL = i => i === 21 ? "Schild (alle Völker)" : GOODS[i];
 
 function msg(t, err) { $("msg").textContent = t || ""; $("msg").className = "msg" + (err ? " err" : ""); }
+function warn(t) { $("warn").textContent = t || ""; }
+function nChanges() { let n = pending.size; for (const c of milPending.values()) n += Object.keys(c).length - 1; return n; }
+function players() { return [...new Set([...save.warehouses, ...save.military].map(w => w.player))].sort((a, b) => a - b); }
+function pickHouse() { house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player) || null; }
+function clearView() {
+  $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
+  $("milPanel").hidden = true; warn(""); updateBar();
+}
 
 async function load(f, fromFolder) {
-  curFolderFile = fromFolder ? f.name : null;
+  if (nChanges() && !confirm("Du hast ungespeicherte Änderungen. Verwerfen und „" + f.name + "“ öffnen?")) return false;
   $("dropInfo").textContent = "Lese " + f.name + " …";
   await new Promise(r => setTimeout(r, 30));
+  pending.clear(); milPending.clear();
   try {
     const buf = new Uint8Array(await f.arrayBuffer());
-    save = parseSave(buf); fileName = f.name; pending.clear();
-    if (!save.warehouses.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
-    const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
-    player = pls[0]; house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
+    const s = parseSave(buf);
+    if (!s.warehouses.length && !s.military.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
+    save = s; fileName = f.name; curFolderFile = fromFolder ? f.name : null;
+    player = players()[0]; pickHouse();
     $("app").hidden = false; $("dropInfo").textContent = f.name + " geladen. Andere Datei? Hier klicken.";
     msg("");
     render();
   } catch (e) {
+    save = null; curFolderFile = null;
     $("app").hidden = false; $("dropInfo").textContent = "Fehler beim Lesen";
     msg("Konnte die Datei nicht lesen: " + e.message, true);
-    $("meta").textContent = ""; $("players").innerHTML = ""; $("houses").innerHTML = ""; $("goods").innerHTML = ""; $("jobs").innerHTML = "";
-    save = null;
+    clearView();
   }
+  return true;
 }
 
 function pname(p) {
-  const pls = [...new Set(save.warehouses.map(w => w.player))];
-  const useNames = save.names.length > Math.max(...pls);
-  return "Spieler " + (p + 1) + (useNames && save.names[p] ? " · " + save.names[p] : "");
+  const n = save.slots ? save.slots[p] : (save.names.length > Math.max(...players()) ? save.names[p] : null);
+  return "Spieler " + (p + 1) + (n ? " · " + n : "");
 }
 
 function render() {
-  const pls = [...new Set(save.warehouses.map(w => w.player))].sort((a, b) => a - b);
-  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager gefunden <b>${save.warehouses.length}</b></span>`;
-  $("players").innerHTML = pls.map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
+  if (!save) return;
+  $("meta").innerHTML = `<span>Karte <b>${esc(save.mapName)}</b></span><span>Datei <b>${esc(fileName)}</b></span><span>Spieldaten-Version <b>${save.gdVersion}</b></span><span>Lager <b>${save.warehouses.length}</b></span><span>Militärgebäude <b>${save.military.length}</b></span>`;
+  $("players").innerHTML = players().map(p => `<button data-p="${p}" aria-pressed="${p === player}">${esc(pname(p))}</button>`).join("");
   const hs = save.warehouses.filter(w => w.player === player).sort((a, b) => (a.type === "Hauptquartier" ? -1 : 0) - (b.type === "Hauptquartier" ? -1 : 0));
-  $("houses").innerHTML = hs.map(w => {
+  $("houses").innerHTML = hs.length ? hs.map(w => {
     const n = [...pending.values()].filter(c => c.w === w).length;
     const inv = readInv(save, w);
     return `<button class="house" data-h="${w.objId}" aria-pressed="${w === house}"><b>${w.type}${n ? `<span class="badge">${n}</span>` : ""}</b><span>Position ${w.x} / ${w.y}</span><span>Holz ${inv.goods[22].r} · Bretter ${inv.goods[23].r} · Steine ${inv.goods[24].r}</span></button>`;
-  }).join("");
-  if (save.globals[player] === undefined) msg("Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager; im Spiel kann die Statistik dann abweichen.", true);
-  else if ($("msg").classList.contains("err") && !$("msg").textContent.startsWith("Konnte")) msg("");
+  }).join("") : `<div class="empty">Dieser Spieler hat kein Lager.</div>`;
+  warn(save.globals[player] === undefined && hs.length ? "Den Gesamtbestand dieses Spielers habe ich nicht eindeutig gefunden. Änderungen gehen nur ins Lager bzw. Gebäude; im Spiel kann die Statistik dann abweichen." : "");
   renderInv();
+  renderMil();
+}
+
+function updateBar() {
+  const n = nChanges();
+  $("count").textContent = n ? n + (n === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
+  $("save").disabled = $("reset").disabled = !n || !save;
 }
 
 function rowHTML(kind, i, label, cur) {
@@ -577,18 +986,27 @@ function rowHTML(kind, i, label, cur) {
 }
 
 function renderInv() {
+  updateBar();
+  if (!house) { $("goods").innerHTML = $("jobs").innerHTML = `<div class="empty">Kein Lager ausgewählt.</div>`; return; }
+  const focus = document.activeElement && document.activeElement.id;
   const inv = readInv(save, house), q = $("q").value.trim().toLowerCase(), nz = $("nz").checked;
-  const show = (lab, cur, kind, i) => (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || pending.has(house.objId + "|" + kind + "|" + i));
-  const g = inv.goods.map((x, i) => show(GOODS[i], x.r, "g", i) ? rowHTML("g", i, GOODS[i], x.r) : "").join("");
-  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
+  const has = (kind, i) => pending.has(house.objId + "|" + kind + "|" + i);
+  const show = (lab, cur, kind, i, hide) => (cur > 0 || has(kind, i) || !hide.has(i)) && (!q || lab.toLowerCase().includes(q)) && (!nz || cur > 0 || has(kind, i));
+  const g = inv.goods.map((x, i) => show(GLABEL(i), x.r, "g", i, HIDE_G) ? rowHTML("g", i, GLABEL(i), x.r) : "").join("");
+  const j = inv.jobs.map((x, i) => show(JOBS[i], x.r, "j", i, HIDE_J) ? rowHTML("j", i, JOBS[i], x.r) : "").join("");
   $("goods").innerHTML = g || `<div class="empty">Nichts gefunden.</div>`;
   $("jobs").innerHTML = j || `<div class="empty">Nichts gefunden.</div>`;
-  $("count").textContent = pending.size ? pending.size + (pending.size === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
-  $("save").disabled = $("reset").disabled = !pending.size;
+  if (focus && /^i[gj]\d+$/.test(focus) && $(focus)) $(focus).focus();
 }
 
+// accepts "1.000", "1 000"; anything else that is not a whole number keeps the old value
+function parseCount(v) {
+  const t = String(v).trim().replace(/[.\s']/g, "");
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
 function setVal(kind, i, v) {
-  v = Math.max(0, Math.min(99999, Math.floor(Number(v) || 0)));
+  if (v === null) return;
+  v = Math.max(0, Math.min(99999, Math.floor(v)));
   const inv = readInv(save, house);
   const cur = (kind === "g" ? inv.goods : inv.jobs)[i].r;
   const key = house.objId + "|" + kind + "|" + i;
@@ -601,6 +1019,71 @@ function curVal(kind, i) {
   return (kind === "g" ? inv.goods : inv.jobs)[i].r;
 }
 
+// ---------- Militärgebäude ----------
+function milState(m) {
+  const st = readMil(save, m), p = milPending.get(m.objId) || {};
+  return { cur: st, coinsOn: p.coinsOn ?? st.coinsOn, armorOn: p.armorOn ?? st.armorOn, coins: p.coins ?? st.coins, armor: p.armor ?? st.armor, changed: !!milPending.get(m.objId) };
+}
+function milSet(m, key, v) {
+  const st = readMil(save, m);
+  const p = milPending.get(m.objId) || { m };
+  if (st[key] === v) delete p[key]; else p[key] = v;
+  if (Object.keys(p).length > 1) milPending.set(m.objId, p); else milPending.delete(m.objId);
+}
+function renderMil() {
+  const ms = save.military.filter(m => m.player === player).sort((a, b) => b.size - a.size || a.y - b.y || a.x - b.x);
+  const panel = $("milPanel");
+  panel.hidden = !ms.length && save.gdVersion >= 12;
+  if (save.gdVersion < 12) { panel.hidden = false; $("milCtl").hidden = true; $("milSum").textContent = "Militärgebäude werden erst ab Spieldaten-Version 12 unterstützt."; return; }
+  $("milCtl").hidden = false;
+  if (!ms.length) return;
+  const arm = save.leather, sts = ms.map(m => [m, milState(m)]);
+  const types = {};
+  for (const m of ms) types[m.type] = (types[m.type] || 0) + 1;
+  const sum = (f) => sts.reduce((a, [m, s]) => a + f(m, s), 0);
+  const typeList = ["Festung", "Wachturm", "Wachstube", "Baracke"].filter(t => types[t]).map(t => types[t] + " " + (types[t] === 1 ? t : { Festung: "Festungen", Wachturm: "Wachtürme", Wachstube: "Wachstuben", Baracke: "Baracken" }[t])).join(", ");
+  $("milSum").innerHTML = `<b>${ms.length}</b> Gebäude (${esc(typeList)}) · Münzzufuhr an: <b>${sum((m, s) => s.coinsOn)}</b> · Münzen drin: <b>${sum((m, s) => s.coins)}</b> von ${sum(m => m.maxCoins)}` +
+    (arm ? ` · Rüstungszufuhr an: <b>${sum((m, s) => s.armorOn)}</b> · Rüstungen drin: <b>${sum((m, s) => s.armor)}</b> von ${sum(m => m.maxArmor)}` : "");
+  $("armorRow").hidden = !arm;
+  const skipped = save.milSkipped.filter(m => m.player === player).length;
+  $("milNote").textContent = (arm ? "" : "Die Lederwirtschaft ist in dieser Partie aus, deshalb gibt es keine Rüstungen. ") +
+    "Auffüllen legt Münzen bzw. Rüstungen direkt ins Gebäude, ohne sie aus dem Lager zu nehmen; die Beförderung startet nach dem Laden von selbst. Eingeschaltete Zufuhr bestellt Nachschub, sobald im Spiel das nächste Mal Münzen verteilt werden." +
+    (skipped ? ` ${skipped} Gebäude dieses Spielers konnte ich nicht sicher lesen; sie bleiben unverändert.` : "");
+  $("milSummary").textContent = "Einzelne Gebäude (" + ms.length + ")";
+  $("milHead").innerHTML = `<tr><th>Gebäude</th><th>Position</th><th>Münzen</th><th>Zufuhr</th>${arm ? "<th>Rüstungen</th><th>Zufuhr</th>" : ""}</tr>`;
+  if (!$("milDetails").open) { $("milList").innerHTML = ""; return; }
+  const focus = document.activeElement && document.activeElement.id;
+  $("milList").innerHTML = sts.map(([m, s]) => {
+    const cell = (k, n, max, on, onKey, label) => `<td>${n}/${max}${s.cur[k] !== n ? ` <span class="was">(${s.cur[k]})</span>` : ""} ${n < max ? `<button data-fill="${k}" data-o="${m.objId}" aria-label="${label} auffüllen, ${esc(m.type)} ${m.x}/${m.y}">füllen</button>` : `<span class="full">voll</span>`}</td>` +
+      `<td><label><input type="checkbox" id="mc${onKey}${m.objId}" data-on="${onKey}" data-o="${m.objId}"${on ? " checked" : ""}> an</label></td>`;
+    return `<tr class="${s.changed ? "ch" : ""}"><td>${esc(m.type)}${s.cur.newBuilt ? " <small>(unbesetzt)</small>" : ""}</td><td>${m.x} / ${m.y}</td>` +
+      cell("coins", s.coins, m.maxCoins, s.coinsOn, "coinsOn", "Münzen") + (arm ? cell("armor", s.armor, m.maxArmor, s.armorOn, "armorOn", "Rüstungen") : "") + "</tr>";
+  }).join("");
+  if (focus && /^mc/.test(focus) && $(focus)) $(focus).focus();
+}
+function milById(id) { return save.military.find(m => m.objId === id && m.player === player); }
+
+$("milCtl").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !save) return;
+  const ms = save.military.filter(m => m.player === player);
+  if (b.dataset.all) {
+    const k = b.dataset.all;
+    for (const m of ms) {
+      if (k === "coinsOn" || k === "armorOn") milSet(m, k, b.dataset.v === "1");
+      else milSet(m, k, k === "coins" ? m.maxCoins : m.maxArmor);
+    }
+  } else if (b.dataset.fill) {
+    const m = milById(Number(b.dataset.o)), k = b.dataset.fill;
+    milSet(m, k, k === "coins" ? m.maxCoins : m.maxArmor);
+  } else return;
+  render();
+});
+$("milCtl").addEventListener("change", e => {
+  const t = e.target; if (!t.matches("input[data-on]") || !save) return;
+  milSet(milById(Number(t.dataset.o)), t.dataset.on, t.checked); render();
+});
+$("milDetails").addEventListener("toggle", () => { if (save) renderMil(); });
+
 $("file").addEventListener("change", e => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
 drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
@@ -608,36 +1091,34 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) load(f); });
 
 $("players").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  player = Number(b.dataset.p);
-  house = save.warehouses.find(w => w.player === player && w.type === "Hauptquartier") || save.warehouses.find(w => w.player === player);
-  render();
+  const b = e.target.closest("button"); if (!b || !save) return;
+  player = Number(b.dataset.p); pickHouse(); render();
 });
 $("houses").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button"); if (!b || !save) return;
   house = save.warehouses.find(w => w.objId === Number(b.dataset.h) && w.player === player); render();
 });
 for (const id of ["goods", "jobs"]) {
   $(id).addEventListener("click", e => {
-    const b = e.target.closest("button[data-step]"); if (!b) return;
+    const b = e.target.closest("button[data-step]"); if (!b || !house) return;
     const k = b.dataset.k, i = Number(b.dataset.i);
     setVal(k, i, curVal(k, i) + Number(b.dataset.step) * (e.shiftKey ? 10 : 1)); render();
     const inp = $("i" + k + i); if (inp) inp.focus();
   });
   $(id).addEventListener("change", e => {
-    const t = e.target; if (!t.matches("input")) return;
-    setVal(t.dataset.k, Number(t.dataset.i), t.value); render();
+    const t = e.target; if (!t.matches("input") || !house) return;
+    setVal(t.dataset.k, Number(t.dataset.i), parseCount(t.value)); render();
   });
 }
 document.querySelector(".quick").addEventListener("click", e => {
-  const b = e.target.closest("button[data-add]"); if (!b) return;
+  const b = e.target.closest("button[data-add]"); if (!b || !house) return;
   const n = Number(b.textContent.match(/\d+/)[0]);
   for (const i of b.dataset.add.split(",").map(Number)) setVal("g", i, curVal("g", i) + n);
   render();
 });
-$("q").addEventListener("input", renderInv);
-$("nz").addEventListener("change", renderInv);
-$("reset").addEventListener("click", () => { pending.clear(); msg(""); render(); });
+$("q").addEventListener("input", () => { if (save) renderInv(); });
+$("nz").addEventListener("change", () => { if (save) renderInv(); });
+$("reset").addEventListener("click", () => { pending.clear(); milPending.clear(); msg(""); render(); });
 
 
 // ---------- SAVE-Ordner (File System Access API, Chrome/Edge, nur im Hauptfenster) ----------
@@ -688,9 +1169,8 @@ $("refresh").addEventListener("click", () => listSaves());
 $("disconnect").addEventListener("click", async () => { dir = null; await kvSet("dir", null); $("saves").hidden = true; });
 $("slist").addEventListener("click", async e => {
   const b = e.target.closest("button.sv"); if (!b) return;
-  if (pending.size) { msg("Du hast ungespeicherte Änderungen. Speichere oder verwirf sie, bevor du einen anderen Spielstand öffnest.", true); $("app").hidden = false; return; }
   const it = listSaves.items[Number(b.dataset.i)];
-  await load(await it.h.getFile(), true);
+  if (!(await load(await it.h.getFile(), true))) return;
   listSaves();
   $("app").scrollIntoView({ behavior: "smooth" });
 });
@@ -708,19 +1188,58 @@ async function freeName(base) {
   throw new Error("Kein freier Dateiname gefunden");
 }
 
+// re-reads the written file and checks every intended change, before anything is written
+function verifyResult(out, wChanges, mChanges) {
+  const check = parseSave(out);
+  if (check.warehouses.length !== save.warehouses.length || check.military.length !== save.military.length)
+    throw new Error("Selbstprüfung fehlgeschlagen: Gebäude im Ergebnis nicht wiedergefunden.");
+  for (const c of wChanges) {
+    const w = check.warehouses.find(x => x.objId === c.w.objId);
+    const inv = w && readInv(check, w);
+    if (!inv || (c.kind === "g" ? inv.goods : inv.jobs)[c.idx].r !== c.value) throw new Error("Selbstprüfung fehlgeschlagen bei " + c.w.type + " " + c.w.x + "/" + c.w.y + ".");
+  }
+  for (const c of mChanges) {
+    const m = check.military.find(x => x.objId === c.m.objId);
+    const st = m && readMil(check, m);
+    const bad = !st || ["coinsOn", "armorOn", "coins", "armor"].some(k => c[k] !== undefined && st[k] !== c[k]) ||
+      (c.coins > 0 && !st.upgEv) || (c.armor > 0 && !st.armorUpEv);
+    if (bad) throw new Error("Selbstprüfung fehlgeschlagen bei " + c.m.type + " " + c.m.x + "/" + c.m.y + ".");
+  }
+  return check;
+}
+function adopt(check) { // continue with the saved state
+  const hid = house && house.objId;
+  save = check; pending.clear(); milPending.clear();
+  house = save.warehouses.find(w => w.objId === hid) || null;
+  if (!house) pickHouse();
+}
+
 $("save").addEventListener("click", async () => {
-  const backup = save.data.slice();
+  if (!save) return;
+  const backup = save.data, wChanges = [...pending.values()], mChanges = [...milPending.values()];
+  save.data = backup.slice();
+  let out, check;
   try {
-    applyChanges(save, [...pending.values()]);
-    const out = buildSave(save);
-    const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+    applyChanges(save, wChanges);
+    applyMilitary(save, mChanges);
+    out = buildSave(save);
+    check = verifyResult(out, wChanges, mChanges);
+  } catch (e) {
+    save.data = backup;
+    msg("Speichern abgebrochen, es wurde nichts geschrieben: " + e.message, true);
+    return;
+  }
+  save.data = backup;
+  const base = fileName.replace(/\.sav$/i, "").replace(/ bearbeitet( \d+)?$/, "") + " bearbeitet";
+  try {
     if (dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted") {
       const name = await freeName(base);
-      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-      await w.write(out); await w.close();
-      pending.clear();
+      const fh = await dir.getFileHandle(name, { create: true });
+      try { const w = await fh.createWritable(); await w.write(out); await w.close(); }
+      catch (e) { try { await dir.removeEntry(name); } catch (e2) { /* keep the original error */ } throw e; }
+      adopt(check); render();
       msg("Im SAVE-Ordner gespeichert als „" + name + "“. Du kannst den Spielstand jetzt im Spiel laden.");
-      render(); listSaves();
+      listSaves();
       return;
     }
     // an embedding page may provide its own way to deliver the file (returns a message or null)
@@ -732,11 +1251,9 @@ $("save").addEventListener("click", async () => {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       note = "Gespeichert als „" + base + ".sav“. Kopiere sie in den SAVE-Ordner und lade sie im Spiel.";
     }
-    pending.clear();
+    adopt(check); render();
     msg(note);
-    render();
   } catch (e) {
-    save.data = backup;
     msg(e && e.code === "declined" ? "Speichern abgebrochen." : "Speichern fehlgeschlagen: " + (e.message || e.code || e), true);
   }
 });
