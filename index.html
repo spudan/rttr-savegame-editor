@@ -147,6 +147,9 @@ button:disabled{opacity:.45;cursor:default}
 <style>
 .bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:16px}
 .bar .grow{flex:1 1 200px}
+.savebar{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end;margin-top:24px;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -4px 16px rgba(0,0,0,.08)}
+.savebar.dirty{border-color:var(--wood);background:var(--wood2)}
+.savebar .count{flex:1 1 220px;color:var(--ink)}
 .bar input[type=search]{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .chk{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 4px;border-radius:8px;white-space:nowrap}
 .chk input{width:20px;height:20px}
@@ -172,9 +175,6 @@ button:disabled{opacity:.45;cursor:default}
     <div class="bar">
       <div class="grow"><input type="search" id="q" placeholder="Ware oder Beruf suchen" aria-label="Suchen"></div>
       <label class="chk"><input type="checkbox" id="nz"> nur vorhandene</label>
-      <span class="count" id="count">Keine Änderungen</span>
-      <button id="reset" disabled>Verwerfen</button>
-      <button id="save" class="main" disabled>Speichern</button>
     </div>
     <div class="cols">
       <section class="panel">
@@ -193,6 +193,11 @@ button:disabled{opacity:.45;cursor:default}
     </div>
 
     <p class="note">Hinweis: Der Editor ändert neben dem Lager auch den Gesamtbestand des Spielers, damit Statistik und Lager zusammenpassen. Häfen werden nicht erkannt. Den SAVE-Ordner direkt verbinden geht in Chrome und Edge, nicht in Firefox. Die gespeicherte Datei ist ungepackt und deshalb mehrere MB groß; das Spiel lädt sie normal und packt sie beim nächsten Speichern wieder.</p>
+    <div class="savebar" id="savebar">
+      <span class="count" id="count" role="status">Keine Änderungen</span>
+      <button id="reset" disabled>Verwerfen</button>
+      <button id="save" class="main" disabled>Speichern</button>
+    </div>
   </div>
 </main>
 
@@ -938,7 +943,7 @@ async function load(f, fromFolder) {
     const buf = new Uint8Array(await f.arrayBuffer());
     const s = parseSave(buf);
     if (!s.warehouses.length && !s.military.length) throw new Error("Keine Lager gefunden. Ist das ein Spielstand einer aktuellen Version?");
-    save = s; fileName = f.name; curFolderFile = fromFolder ? f.name : null;
+    save = s; fileName = f.name; curFolderFile = fromFolder ? f.name : null; lastSaved = "";
     player = players()[0]; pickHouse();
     $("app").hidden = false; $("dropInfo").textContent = f.name + " geladen. Andere Datei? Hier klicken.";
     msg("");
@@ -972,9 +977,12 @@ function render() {
   renderMil();
 }
 
+let lastSaved = "";
 function updateBar() {
   const n = nChanges();
-  $("count").textContent = n ? n + (n === 1 ? " Änderung" : " Änderungen") : "Keine Änderungen";
+  if (n) lastSaved = "";
+  $("count").textContent = n ? n + (n === 1 ? " Änderung" : " Änderungen") + " noch nicht gespeichert" : (lastSaved || "Keine Änderungen");
+  $("savebar").classList.toggle("dirty", n > 0);
   $("save").disabled = $("reset").disabled = !n || !save;
 }
 
@@ -1227,6 +1235,7 @@ $("save").addEventListener("click", async () => {
   } catch (e) {
     save.data = backup;
     msg("Speichern abgebrochen, es wurde nichts geschrieben: " + e.message, true);
+    $("count").textContent = "Speichern abgebrochen, Grund steht oben";
     return;
   }
   save.data = backup;
@@ -1237,6 +1246,7 @@ $("save").addEventListener("click", async () => {
       const fh = await dir.getFileHandle(name, { create: true });
       try { const w = await fh.createWritable(); await w.write(out); await w.close(); }
       catch (e) { try { await dir.removeEntry(name); } catch (e2) { /* keep the original error */ } throw e; }
+      lastSaved = "Gespeichert als „" + name + "“";
       adopt(check); render();
       msg("Im SAVE-Ordner gespeichert als „" + name + "“. Du kannst den Spielstand jetzt im Spiel laden.");
       listSaves();
@@ -1251,10 +1261,12 @@ $("save").addEventListener("click", async () => {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       note = "Gespeichert als „" + base + ".sav“. Kopiere sie in den SAVE-Ordner und lade sie im Spiel.";
     }
+    lastSaved = "Gespeichert als „" + base + ".sav“";
     adopt(check); render();
     msg(note);
   } catch (e) {
     msg(e && e.code === "declined" ? "Speichern abgebrochen." : "Speichern fehlgeschlagen: " + (e.message || e.code || e), true);
+    $("count").textContent = e && e.code === "declined" ? "Speichern abgebrochen" : "Speichern fehlgeschlagen, Grund steht oben";
   }
 });
 }
