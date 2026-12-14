@@ -1,8 +1,8 @@
 # RttR Savegame-Editor
 
-Ein Lager-Editor für Spielstände von [Return to the Roots](https://www.siedler25.org/), dem Open-Source-Nachbau von „Die Siedler II“. Er zeigt den Bestand aller Hauptquartiere und Lagerhäuser an und lässt dich Waren und Personen ändern, zum Beispiel wenn dir in einer Partie Holz oder Bretter ausgegangen sind.
+Ein Lager-Editor für Spielstände von [Return to the Roots](https://www.siedler25.org/), dem Open-Source-Nachbau von „Die Siedler II“. Er zeigt den Bestand aller Hauptquartiere und Lagerhäuser an und lässt dich Waren und Personen ändern, zum Beispiel wenn dir in einer Partie Holz oder Bretter ausgegangen sind. Außerdem schaltet er Münz- und Rüstungszufuhr für alle Militärgebäude auf einmal um und kann sie auffüllen.
 
-*English: A warehouse editor for Return to the Roots savegames. It runs entirely in your browser, shows the stock of every headquarters and storehouse, and lets you change wares and people. The UI is in German.*
+*English: A warehouse editor for Return to the Roots savegames. It runs entirely in your browser, shows the stock of every headquarters and storehouse, and lets you change wares and people. It can also switch coin and armor delivery for all military buildings at once and fill them up. The UI is in German.*
 
 **Direkt im Browser öffnen:** https://spudan.github.io/rttr-savegame-editor/
 
@@ -11,6 +11,7 @@ Ein Lager-Editor für Spielstände von [Return to the Roots](https://www.siedler
 - Zeigt alle Hauptquartiere und Lagerhäuser aller Spieler mit Position und Bestand
 - Ändert jede Ware (Holz, Bretter, Werkzeuge, Nahrung …) und jede Person (Träger, Berufe, Soldaten aller Ränge)
 - Schnellknöpfe, z. B. „+100 Holz, Bretter, Steine“
+- Militärgebäude: Münz- und Rüstungszufuhr für alle Gebäude eines Spielers an- oder abschalten, alle (oder einzelne) mit Münzen und Rüstungen auffüllen; die Beförderung startet nach dem Laden von selbst
 - Passt den Gesamtbestand des Spielers automatisch mit an, damit Statistik und Lager zusammenpassen
 - Speichert immer eine **neue** Datei mit „bearbeitet“ im Namen, das Original bleibt unverändert
 - In Chrome und Edge: SAVE-Ordner einmal verbinden, dann listet der Editor alle Spielstände auf und speichert direkt dorthin
@@ -37,7 +38,9 @@ Spielstände liegen hier:
 
 - Unterstützt Spielstände aktueller Versionen (getestet mit Spieldaten-Version 15). Ältere Spielstände werden vermutlich nicht erkannt.
 - Häfen werden noch nicht erkannt.
-- Die gespeicherte Datei ist ungepackt (etwa 2 MB statt 150 KB). Return to the Roots lädt sie normal und packt sie beim nächsten Speichern im Spiel wieder.
+- Rüstungen gibt es nur, wenn in der Partie die Lederwirtschaft an ist.
+- Auffüllen legt Münzen und Rüstungen direkt ins Gebäude, sie werden nicht aus dem Lager genommen.
+- Die gespeicherte Datei ist ungepackt (mehrere MB statt einiger hundert KB). Return to the Roots lädt sie normal und packt sie beim nächsten Speichern im Spiel wieder.
 
 ## Fehler melden
 
@@ -55,7 +58,9 @@ Auch Verbesserungsvorschläge und Pull Requests sind willkommen.
 
 Ein Spielstand besteht aus einem kleinen Header (Karte, Spieler, Einstellungen) und dem eigentlichen Spielzustand als bzip2-gepackter Block. Der Editor entpackt diesen Block mit einem eigenen bzip2-Decoder und sucht darin die Lagergebäude: Jedes serialisierte Objekt beginnt mit Objekt-ID und Typ und endet mit einem Prüfcode (`0xFFFF ^ Typ ^ ID`). Zwischen Gebäudekopf und Prüfcode steht das Inventar als Liste von Zählern (Anzeige- und echter Wert, Einlagerungs-Einstellung) für jede Ware und jeden Beruf. Diese Zähler ändert der Editor, zusätzlich den Gesamtbestand des Spielers, und schreibt den Spielzustand ungepackt zurück, was der Ladecode von Return to the Roots ebenfalls akzeptiert.
 
-Die Struktur stammt aus dem Quellcode von [s25client](https://github.com/Return-To-The-Roots/s25client) (`Savegame.cpp`, `SerializedGameData.cpp`, `nobBaseWarehouse.cpp`).
+Militärgebäude sind schwieriger, weil zwischen ihren Feldern eingebettete Objekte stehen können (Soldaten, Waren, ganze Straßen samt Fahnen). Der Editor liest sie deshalb Feld für Feld nach dem Aufbau in `nobMilitary.cpp`, folgt dabei allen möglichen Lesarten und überspringt eingebettete Objekte notfalls bis zu ihrem Prüfcode. Ein Gebäude wird nur geändert, wenn genau eine Lesart bis zu seinem eigenen Prüfcode passt. Beim Auffüllen bekommt ein Gebäude ohne laufende Beförderung ein neues Beförderungsereignis; das wird auch in die Ereignisliste des Spiels eingetragen (deren Anzahl muss genau der Zahl der Ereignisse im Spielstand entsprechen, sonst bricht der Editor ab). Vor dem Schreiben liest der Editor die neue Datei noch einmal ein und prüft jede Änderung.
+
+Die Struktur stammt aus dem Quellcode von [s25client](https://github.com/Return-To-The-Roots/s25client) (`Savegame.cpp`, `SerializedGameData.cpp`, `nobBaseWarehouse.cpp`, `nobMilitary.cpp`, `EventManager.cpp`).
 
 ## Entwicklung
 
@@ -63,7 +68,7 @@ Die Struktur stammt aus dem Quellcode von [s25client](https://github.com/Return-
 src/core.js     Lesen, Ändern und Schreiben der Spielstände (ohne Abhängigkeiten)
 src/page.html   Oberfläche
 build.py        baut index.html (fügt core.js in die Seite ein)
-tools/inspect.js  zeigt alle Lager eines Spielstands in der Konsole
+tools/inspect.js  zeigt alle Lager und Militärgebäude eines Spielstands in der Konsole
 ```
 
 ```
